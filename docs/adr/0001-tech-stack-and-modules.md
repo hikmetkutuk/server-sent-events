@@ -1,8 +1,7 @@
 # ADR-0001: Teknik yığın ve modül yapısı
 
 ## Durum
-Kabul edildi (2026-12-17), `reset` ölçütü 2026-12-22'de değişti. Sürümler henüz doğrulanmadı. Buradaki sürümler rate-limiter-lab'de 2026-12-15'te
-doğrulananlardır, yeni araçların sürümleri ayrıca doğrulanacak.
+Kabul edildi (2026-12-17). 2026-12-22'de `reset` ölçütü değişti ve sürümler doğrulandı.
 
 ## Bağlam
 `server-sent-events`, Spring WebFlux ile Server-Sent Events'i (SSE) uçtan uca gösteren bir rehber projesidir.
@@ -27,7 +26,7 @@ hook'lar TypeScript'i `tsconfig` ile tip denetiminden geçiriyor.
 ### Dil ve derleme
 - Java 25, Gradle toolchain ile sabit. Gradle Kotlin DSL, wrapper 9.9.4. Ortak ayarlar (toolchain, test, Spotless)
   kök build dosyasında, `buildSrc` yok.
-- Spring Boot 4.2.0. Bağımlılık sürümleri Boot BOM'undan gelir.
+- Spring Boot 4.2.1. Bağımlılık sürümleri Boot BOM'undan gelir.
 
 ### Sunucu
 - Spring WebFlux (Reactor Netty). Spring MVC ve `SseEmitter` kullanılmıyor.
@@ -72,7 +71,9 @@ graph TD
   için depoya yazılmaz.
 - Her instance her akış için tek bir canlı okuyucu (`XREAD BLOCK`) çalıştırır ve olayları yerel `Sinks.Many` ile
   abonelerine dağıtır. Sipariş okuyucusu yalnızca o instance'ta o siparişe abone varken açıktır (`refCount`).
-  Redis bağlantı sayısı abone sayısıyla değil, instance sayısıyla büyür.
+  Redis bağlantı sayısı abone sayısıyla değil, instance ve izlenen akış sayısıyla büyür.
+- Okuyucu, kalıcı tek bir Lettuce bağlantısı üzerinde kendi döngümüzdür. Son okunan kimliği tutar ve hatadan sonra
+  oradan devam eder.
 - Yeniden oynatma üç adımda yapılır. Önce canlı akışa abone olunur ve gelenler tamponlanır. Sonra
   `XRANGE lastId +` ile, sınır dahil okunup kaçırılanlar gönderilir. En son canlı akışa geçilir ve yeniden oynatmada gönderilen
   kimlikler süzülür. Bu sırayla ne boşluk kalır ne de bir olay iki kez gider.
@@ -148,6 +149,8 @@ graph TD
   arasında tutarlılık sorunu çıkar. Pub/sub ile Streams'i birlikte kullanmak aynı işi iki yoldan yapmak olur.
 - **`reset` için `max-deleted-entry-id`:** `redis:8.12.2-alpine` ile ölçüldü, alan `XDEL` ile değişiyor ama `MAXLEN`
   ve `MINID` kırpmasında değişmiyor. Olay kaçıran istemci `reset` almazdı.
+- **Spring Data `StreamReceiver`:** havuz yoksa her okumada yeni bağlantı açar. `retryWhen` ile yeniden abone olunca
+  son okunan kimlikten değil ilk konumdan başlar, `$` konumuyla iki okuma arasındaki olay kaçabilir.
 - **Son kırpılan kimliği Lua ile saklamak:** kesin sonuç verir ama betik ve ek bir anahtar gerektirir.
 - **Abone başına `XREAD BLOCK`:** her abone bir Redis bağlantısı tutar.
 - **Consumer group (`XREADGROUP`):** her olayı gruptaki tek bir tüketiciye verir. Yayında her instance'ın her olayı
