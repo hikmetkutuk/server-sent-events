@@ -1,0 +1,165 @@
+# ADR-0001: Teknik yığın ve modül yapısı
+
+## Durum
+Kabul edildi (2026-12-17), `reset` ölçütü 2026-12-22'de değişti. Sürümler henüz doğrulanmadı. Buradaki sürümler rate-limiter-lab'de 2026-12-15'te
+doğrulananlardır, yeni araçların sürümleri ayrıca doğrulanacak.
+
+## Bağlam
+`server-sent-events`, Spring WebFlux ile Server-Sent Events'i (SSE) uçtan uca gösteren bir rehber projesidir.
+Okur protokolün her alanını, yeniden bağlanmayı ve çok instance'lı dağıtımı hem kodda hem tarayıcıda görebilmelidir.
+Senaryo canlı sipariş takibidir. Yanında bir deney paneli var: bağlantıyı koparma, olay patlaması, istemciyi
+yavaşlatma ve yayımlayan instance'ı seçme.
+
+Yığını belirleyen gereksinimler:
+- `Flux<ServerSentEvent<T>>`, `Sinks.Many` ile yayın ve aboneye özel akış, kopuşta `doOnCancel` ile temizlik.
+- `Last-Event-ID` ile sınırlı yeniden oynatma. Pencere dışına düşen istemciye `event: reset` gider.
+- Olay `id`'si akış başına artar, istemci için opaktır ve `<milisaniye>-<sıra>` biçimindedir.
+- Nginx arkasında `app1`/`app2` + Redis. `memory` modunda olayın yalnızca kendi instance'ına gittiği görülür.
+- Ham akış görünümü: arayüzde `: ping` yorumu ve çok satırlı `data` satır satır görünür.
+- Java `WebClient` ile SSE tüketen istemci (`--slow`).
+- Testler: `WebTestClient`, `StepVerifier`, `VirtualTimeScheduler`, Testcontainers Redis, Playwright.
+
+Kısıtlar: okur projeyi yalnızca bir JDK ve Docker ile çalıştırabilmelidir. Çalışma ortamında Sonar benzeri
+hook'lar TypeScript'i `tsconfig` ile tip denetiminden geçiriyor.
+
+## Karar
+
+### Dil ve derleme
+- Java 25, Gradle toolchain ile sabit. Gradle Kotlin DSL, wrapper 9.9.4. Ortak ayarlar (toolchain, test, Spotless)
+  kök build dosyasında, `buildSrc` yok.
+- Spring Boot 4.2.0. Bağımlılık sürümleri Boot BOM'undan gelir.
+
+### Sunucu
+- Spring WebFlux (Reactor Netty). Spring MVC ve `SseEmitter` kullanılmıyor.
+- Uç noktalar `@RestController` ile yazılır. `@RequestHeader("Last-Event-ID")` SSE'nin sözleşmesini metot imzasında
+  gösterir. Fonksiyonel router karşılığı rehberde tek bir kod parçasıyla anlatılır.
+
+### Modüller
+
+```
+server-sent-events/
+├─ app/      Spring Boot WebFlux: akışlar, sipariş, deney paneli, olay deposu, metrikler
+├─ client/   düz main: WebClient ile SSE tüketen komut satırı istemcisi
+├─ web/      Vite + TypeScript arayüz; derlenince app'in static/ klasörüne girer
+├─ docker/   nginx.conf
+└─ compose.yaml
+```
+
+```mermaid
+graph TD
+    Browser["Tarayıcı<br/>(EventSource + ham görünüm)"] --> Nginx["Nginx"]
+    Client["client<br/>(WebClient, --slow)"] --> Nginx
+    Nginx --> App1["app1"]
+    Nginx --> App2["app2"]
+    App1 -->|"XADD / XRANGE / XREAD BLOCK"| Redis[("Redis Streams")]
+    App2 -->|"XADD / XRANGE / XREAD BLOCK"| Redis
+```
+
+- `app` paketleri özelliğe göre ayrılır: `stream`, `order`, `lab`, `event`, `store`, `metrics`. Olay modeli
+  `sealed interface` + `record` olarak `event` paketindedir, olay adları tek yerde sabittir.
+- `client` bir Spring Boot uygulaması değildir. Yalnızca `spring-webflux`, `reactor-netty` ve Jackson'a bağlıdır.
+  Olayları kendi küçük `record`'larıyla okur ve sunucu koduna bağımlı değildir. Böylece okur istemcinin yalnızca
+  protokolü bildiğini görür.
+- `core` modülü yok. Mantık Reactor'a gömülü, saf Java'ya çekmek yapay bir katman olurdu.
+
+### Olay deposu ve dağıtım
+- Redis Streams, Spring Data Redis'in reaktif API'si (`ReactiveRedisTemplate`, `opsForStream()`) ve Lettuce ile.
+- Anahtarlar: `sse:activity` ve her sipariş için `sse:order:{orderId}`. Saklama `XADD ... MAXLEN ~ N` ile sınırlıdır.
+  Teslim edilen siparişin akışı `EXPIRE` ile silinir, ardından yeniden bağlanan istemci `204 No Content` alır.
+- Redis girdi kimliği doğrudan SSE `id`'si olur. Kimliği Redis ürettiği için instance saatlerinin kayması sırayı
+  bozmaz.
+- Girdi alanları: `type`, `payload` (Jackson 3 ile tek satır JSON), `publishedBy`. `metrics` anlık görüntü olduğu
+  için depoya yazılmaz.
+- Her instance her akış için tek bir canlı okuyucu (`XREAD BLOCK`) çalıştırır ve olayları yerel `Sinks.Many` ile
+  abonelerine dağıtır. Sipariş okuyucusu yalnızca o instance'ta o siparişe abone varken açıktır (`refCount`).
+  Redis bağlantı sayısı abone sayısıyla değil, instance sayısıyla büyür.
+- Yeniden oynatma üç adımda yapılır. Önce canlı akışa abone olunur ve gelenler tamponlanır. Sonra
+  `XRANGE lastId +` ile, sınır dahil okunup kaçırılanlar gönderilir. En son canlı akışa geçilir ve yeniden oynatmada gönderilen
+  kimlikler süzülür. Bu sırayla ne boşluk kalır ne de bir olay iki kez gider.
+- `reset`, `lastId`'nin biçimi bozuksa ya da `XRANGE lastId +` ilk girdi olarak `lastId`'yi döndürmüyorsa gider.
+  Döndürüyorsa kayıp yoktur, o girdi atlanır. Kontrol ve okuma tek atomik komuttur. `reset` nedeni akışın ilk ve
+  son kimliğiyle belirlenir.
+- `lastId` tam son kırpılan girdiyse istemci hiçbir olay kaçırmadığı halde `reset` alır. Bu durum kabul edildi,
+  çünkü istemci durumu REST'ten yeniden çeker ve kayıp olmaz.
+- `memory` modu aynı `EventStore` arayüzünü (`append`, `replayAfter`, `live`) akış başına sınırlı bir halka
+  tamponla uygular. `<ms>-<seq>` kimliği uygulamada üretilir: aynı milisaniyede `seq` artar, saat geri giderse son
+  `ms` korunur. Mod `sse.store=memory|redis` ayarıyla seçilir (`@ConditionalOnProperty`).
+- Redis erişilemezse yayın uçları `503` ve `ProblemDetail` döner.
+- İmaj compose'da ve Testcontainers'ta sabittir: `redis:8.12.2-alpine`. BSD lisanslı Valkey aynı komutları
+  destekler, README'de not olarak geçer.
+
+### Ön yüz
+- Vite + TypeScript, framework yok. Düz DOM ve ES modülleri kullanılır, okur `EventSource` kodunu soyutlama
+  olmadan görür. CSS düz dosyadır, açık/koyu tema custom property ile yapılır.
+- Dış CDN, font ya da script yok. Her şey aynı origin'den gelir, bu yüzden `script-src 'self'` CSP'si uygulanabilir.
+- Kaynaklar `web/` altındadır. `web` Gradle projesi `com.github.node-gradle.node` eklentisiyle sabit bir Node
+  sürümünü kendisi indirir (`download = true`), okurun Node kurması gerekmez. `app` `processResources` sırasında
+  `web/dist`'i `static/` altına kopyalar. `./gradlew bootRun` ve jar arayüzü içerir, Dockerfile'da Node aşaması
+  gerekmez.
+- Geliştirmede `npm run dev` Vite sunucusunu açar ve `/api` isteklerini `localhost:8080`'e yönlendirir.
+- `EventSource` ham satırları ve yorumları dışarı vermez. Ham görünüm bu yüzden `fetch` + `ReadableStream` ile ayrı
+  bir bağlantı açar ve satırları küçük bir ayrıştırıcıdan (`sse-parser.ts`) geçirir. Bu bağlantının kendi
+  `connectionId`'si olur. Görüntüleyici yalnızca okur: kimlik doğrulama ve yeniden bağlanma içermez.
+
+### Test ve kod biçimi
+- Kök build dosyasında Boot BOM'undan JUnit Jupiter, AssertJ ve `junit-platform-launcher`. `app`'te
+  `spring-boot-starter-webflux-test` (`WebTestClient`, `reactor-test`).
+- Birim testleri: olay modeli, kimlik üretimi, `memory` deposu, yeniden oynatma birleştirmesi ve `reset` koşulları
+  `StepVerifier` ile; heartbeat ve sipariş ilerleyişi `VirtualTimeScheduler` ile beklemeden.
+- Akış testleri `@SpringBootTest(webEnvironment = RANDOM_PORT)` ve gerçek sunucuya bağlı `WebTestClient` ile
+  yazılır, Netty üzerinden gerçek `text/event-stream` akar. Akış dışı uçlar (doğrulama, `ProblemDetail`)
+  `@WebFluxTest` ile test edilir.
+- Redis testleri Testcontainers ve `@ServiceConnection` ile gerçek Redis'e karşı koşar. Aynı Redis'e bağlı iki
+  `EventStore` ile instance'lar arası dağıtım sınanır.
+- `client` testlerinde sahte sunucu Reactor Netty `HttpServer`'dır, SSE satırları elle yazılır.
+- Arayüz birim testleri Vitest ile, tip denetimi `tsc --noEmit` ile yapılır. Tek `tsconfig` `src/`, `test/` ve
+  `e2e/` klasörlerini kapsar. `web:check` tip denetimini, Vitest'i ve Prettier kontrolünü çalıştırır.
+- Uçtan uca testler `@playwright/test` ile `web/e2e/` altındadır ve `docker compose up` ile kalkan yığına karşı
+  koşar. Tarayıcı Playwright'ın indirdiği Chromium'dur. `npm run e2e` ile çalışır, `./gradlew build`'e girmez.
+- Java için Spotless + google-java-format, TypeScript ve CSS için Prettier. PMD, Checkstyle ve ESLint yok.
+
+## Sonuçlar
+
+### Olumlu
+- SSE `id`'si ile Redis girdi kimliği aynı şeydir. Yeniden oynatma ek bir eşleme tablosu olmadan `XRANGE` ile yapılır.
+- `memory` ve `redis` modları aynı kimlik biçimini ürettiği için istemci ve testler iki modda değişmez.
+- Okur için kurulum JDK ve Docker'dan ibarettir. Node'u Gradle eklentisi indirir.
+- Arayüz framework'süz olduğu için `EventSource` kullanımı rehberdeki kod parçalarıyla birebir eşleşir.
+- Akış testleri gerçek sunucu üzerinden geçer, başlık ve tamponlama davranışı test ortamında da gerçektir.
+
+### Olumsuz
+- Yeniden oynatma ile canlı akışı birleştirmek dikkat ister. Tampon, süzme ve sıralama hatalarını ancak testler
+  yakalar.
+- Instance başına tek okuyucu, okuyucunun Redis hatasından sonra yeniden başlamasını gerektirir. Bu davranış
+  ayrıca tasarlanacak.
+- `web` projesi build'e Node, npm bağımlılıkları ve bir kilit dosyası ekler. İlk derleme Node indirdiği için yavaştır.
+- Ham görünüm ikinci bir bağlantı açar. Rehberde bunun neden gerektiği anlatılmalı.
+- Testcontainers ve uçtan uca testler Docker gerektirir. Playwright ayrıca Chromium indirir.
+
+### Nötr
+- Fonksiyonel router, `SseEmitter`, WebSocket ve `fetch` tabanlı istemci rehberde karşılaştırma olarak geçer.
+
+## Değerlendirilen seçenekler
+- **Spring MVC + `SseEmitter`:** servlet yığını Reactor'ın `Sinks`, geri basınç ve sanal zaman testlerini
+  göstermez. `v1.0.0` sonrasına bırakıldı.
+- **Fonksiyonel router:** okurların çoğuna daha az tanıdık. Test açısından iki stil arasında fark yok.
+- **`core` modülü ya da ortak olay modülü:** paylaşılacak saf mantık yok. Ortak modül istemciyi sunucu koduna bağlar.
+- **Redis pub/sub:** mesajları saklamaz. Yeniden oynatma için ikinci bir depo ve kimlik eşlemesi gerekir, iki kaynak
+  arasında tutarlılık sorunu çıkar. Pub/sub ile Streams'i birlikte kullanmak aynı işi iki yoldan yapmak olur.
+- **`reset` için `max-deleted-entry-id`:** `redis:8.12.2-alpine` ile ölçüldü, alan `XDEL` ile değişiyor ama `MAXLEN`
+  ve `MINID` kırpmasında değişmiyor. Olay kaçıran istemci `reset` almazdı.
+- **Son kırpılan kimliği Lua ile saklamak:** kesin sonuç verir ama betik ve ek bir anahtar gerektirir.
+- **Abone başına `XREAD BLOCK`:** her abone bir Redis bağlantısı tutar.
+- **Consumer group (`XREADGROUP`):** her olayı gruptaki tek bir tüketiciye verir. Yayında her instance'ın her olayı
+  alması gerekir.
+- **Derlemesiz JavaScript + `checkJs`:** tip denetimi zayıf kalır ve yine Node gerekir.
+- **React, Vue, Svelte, Tailwind:** küçük tek sayfa için fazla bağımlılık. SSE kodu framework soyutlamasının
+  arkasında kalır.
+- **Ön yüzü ayrı konteynerde sunmak:** iki origin ve CORS getirir, `app` jar'ı tek başına çalışmaz.
+- **Playwright Java, Selenium, Cypress:** arayüz kodu TypeScript olduğu için testlerin onun yanında durması
+  tercih edildi. Cypress çok sekmeli senaryolarda zayıf.
+- **`@WebFluxTest` ile akış testi:** sunucu katmanını atlar, başlık ve tamponlama davranışı gerçek olmaz.
+- **Yük testi (k6):** ilk sürümde yok, production notları rehberde.
+
+## Kaynaklar
+- rate-limiter-lab ADR-0001: dil, derleme ve test kararlarının kaynağı.

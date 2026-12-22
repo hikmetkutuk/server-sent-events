@@ -1,0 +1,26 @@
+# Build output
+build/
+out/
+bin/
+*.class
+.gradle/
+.kotlin/
+node_modules/
+
+# IDE
+.idea/
+*.iml
+.vscode/
+.zed/
+
+# OS
+.DS_Store
+
+# Local environment and logs
+.env
+*.log
+
+# Web build and Playwright output
+web/dist/
+web/test-results/
+web/playwright-report/
