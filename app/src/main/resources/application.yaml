@@ -1,3 +1,14 @@
 spring:
   application:
     name: server-sent-events
+  webflux:
+    problemdetails:
+      enabled: true
+
+sse:
+  instance: local
+  retry: 3s
+  heartbeat: 15s
+  # Power of two, see SseProperties.
+  mailbox-capacity: 256
+  activity-retention: 500
