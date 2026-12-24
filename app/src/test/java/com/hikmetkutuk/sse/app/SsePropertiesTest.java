@@ -18,7 +18,9 @@ class SsePropertiesTest {
           "sse.retry", "3s",
           "sse.heartbeat", "15s",
           "sse.mailbox-capacity", "8",
-          "sse.activity-retention", "1");
+          "sse.activity-retention", "1",
+          "sse.max-order-streams", "1",
+          "sse.order-step", "1s");
 
   @EnableConfigurationProperties(SseProperties.class)
   static class Config {}
@@ -50,7 +52,9 @@ class SsePropertiesTest {
     "sse.mailbox-capacity, 4",
     "sse.mailbox-capacity, 100",
     "sse.mailbox-capacity, 131072",
-    "sse.activity-retention, 0"
+    "sse.activity-retention, 0",
+    "sse.max-order-streams, 0",
+    "sse.order-step, 0s"
   })
   void invalidValueFailsTheStartup(String name, String value) {
     runner()

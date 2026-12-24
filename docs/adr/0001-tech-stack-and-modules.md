@@ -2,6 +2,7 @@
 
 ## Durum
 Kabul edildi (2026-12-17). 2026-12-22'de `reset` ölçütü değişti ve sürümler doğrulandı.
+2026-12-24'te akış testlerinin istemcisi değişti ve `memory` moduna sipariş akışı sınırı eklendi.
 
 ## Bağlam
 `server-sent-events`, Spring WebFlux ile Server-Sent Events'i (SSE) uçtan uca gösteren bir rehber projesidir.
@@ -85,6 +86,9 @@ graph TD
 - `memory` modu aynı `EventStore` arayüzünü (`append`, `replayAfter`, `live`) akış başına sınırlı bir halka
   tamponla uygular. `<ms>-<seq>` kimliği uygulamada üretilir: aynı milisaniyede `seq` artar, saat geri giderse son
   `ms` korunur. Mod `sse.store=memory|redis` ayarıyla seçilir (`@ConditionalOnProperty`).
+- `memory` modunda aynı anda en çok `sse.max-order-streams` (10000) sipariş akışı tutulur. Sınır dolunca yeni sipariş
+  `503` ve `Retry-After` alır. Süresi dolan akışlar yeni sipariş gelirken, en sık dakikada bir silinir. Sınır bütün
+  istemciler için ortaktır. İstemci başına istek sınırı henüz yok.
 - Redis erişilemezse yayın uçları `503` ve `ProblemDetail` döner.
 - İmaj compose'da ve Testcontainers'ta sabittir: `redis:8.12.2-alpine`. BSD lisanslı Valkey aynı komutları
   destekler, README'de not olarak geçer.
@@ -107,9 +111,11 @@ graph TD
   `spring-boot-starter-webflux-test` (`WebTestClient`, `reactor-test`).
 - Birim testleri: olay modeli, kimlik üretimi, `memory` deposu, yeniden oynatma birleştirmesi ve `reset` koşulları
   `StepVerifier` ile; heartbeat ve sipariş ilerleyişi `VirtualTimeScheduler` ile beklemeden.
-- Akış testleri `@SpringBootTest(webEnvironment = RANDOM_PORT)` ve gerçek sunucuya bağlı `WebTestClient` ile
-  yazılır, Netty üzerinden gerçek `text/event-stream` akar. Akış dışı uçlar (doğrulama, `ProblemDetail`)
-  `@WebFluxTest` ile test edilir.
+- Akış testleri `@SpringBootTest(webEnvironment = RANDOM_PORT)` ve JDK'nın `HttpClient`'ı ile yazılır.
+  Netty üzerinden gerçek `text/event-stream` akar ve test ham satırları okur. `WebTestClient` olayları ayrıştırdığı
+  için `id:` ve `retry:` satırlarının yazılışını göstermez.
+- Hatalı istekler (doğrulama, `ProblemDetail`, akış uçlarının akış açılmadan dönen hataları dahil) `@WebFluxTest` ve
+  `WebTestClient` ile test edilir. Bir akışa bağlı uçlar (sipariş verme, liste) akış testinin içinde de sınanabilir.
 - Redis testleri Testcontainers ve `@ServiceConnection` ile gerçek Redis'e karşı koşar. Aynı Redis'e bağlı iki
   `EventStore` ile instance'lar arası dağıtım sınanır.
 - `client` testlerinde sahte sunucu Reactor Netty `HttpServer`'dır, SSE satırları elle yazılır.

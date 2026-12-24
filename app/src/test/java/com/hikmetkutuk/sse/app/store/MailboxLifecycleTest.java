@@ -18,7 +18,8 @@ class MailboxLifecycleTest {
   private static final Duration TIMEOUT = Duration.ofSeconds(5);
 
   private final SseProperties properties =
-      new SseProperties("test", Duration.ofSeconds(3), Duration.ofSeconds(15), 8, 3);
+      new SseProperties(
+          "test", Duration.ofSeconds(3), Duration.ofSeconds(15), 8, 3, 100, Duration.ofSeconds(1));
   private final EventSerializer serializer = new EventSerializer(JsonMapper.builder().build());
   private final MemoryEventStore store =
       new MemoryEventStore(properties, serializer, Clock.systemUTC());

@@ -1,9 +1,10 @@
 spring:
   application:
     name: server-sent-events
-  webflux:
-    problemdetails:
-      enabled: true
+  jackson:
+    deserialization:
+      # Otherwise a quantity of 9.9 would silently become 9.
+      accept-float-as-int: false
 
 sse:
   instance: local
@@ -12,3 +13,6 @@ sse:
   # Power of two, see SseProperties.
   mailbox-capacity: 256
   activity-retention: 500
+  # A delivered order keeps its stream for an hour, so this also limits the orders per hour.
+  max-order-streams: 10000
+  order-step: 2500ms

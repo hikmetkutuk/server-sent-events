@@ -1,6 +1,5 @@
 package com.hikmetkutuk.sse.app.store;
 
-import com.hikmetkutuk.sse.app.event.EventId;
 import com.hikmetkutuk.sse.app.event.ResetReason;
 import java.util.List;
 import org.jspecify.annotations.Nullable;
@@ -17,8 +16,8 @@ public sealed interface Replay {
   }
 
   /**
-   * Continuity cannot be proven. {@code latest} is the newest id of the stream, null when the
+   * Continuity cannot be proven. {@code latest} is the newest event of the stream, null when the
    * stream is empty.
    */
-  record Lost(ResetReason reason, @Nullable EventId latest) implements Replay {}
+  record Lost(ResetReason reason, @Nullable StoredEvent latest) implements Replay {}
 }

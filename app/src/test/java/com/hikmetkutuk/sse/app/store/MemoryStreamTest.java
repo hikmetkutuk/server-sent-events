@@ -32,7 +32,7 @@ class MemoryStreamTest {
   }
 
   private StoredEvent append(int number) {
-    return stream.append(EventNames.ANNOUNCEMENT, Integer.toString(number));
+    return stream.append(EventNames.ANNOUNCEMENT, Integer.toString(number), false);
   }
 
   private List<StoredEvent> appendMany(int count) {
@@ -60,12 +60,12 @@ class MemoryStreamTest {
     var events = appendMany(RETENTION + 1);
 
     assertThat(stream.replayAfter(events.getFirst().id()))
-        .isEqualTo(new Replay.Lost(ResetReason.REPLAY_WINDOW_EXCEEDED, events.getLast().id()));
+        .isEqualTo(new Replay.Lost(ResetReason.REPLAY_WINDOW_EXCEEDED, events.getLast()));
   }
 
   @Test
   void idAheadOfTheStreamIsUnknown() {
-    var newest = append(1).id();
+    var newest = append(1);
 
     assertThat(stream.replayAfter(new EventId(9_999, 0)))
         .isEqualTo(new Replay.Lost(ResetReason.UNKNOWN_EVENT_ID, newest));
@@ -125,7 +125,7 @@ class MemoryStreamTest {
         () -> {
           start.await();
           for (int i = 0; i < perThread; i++) {
-            busy.append(EventNames.ANNOUNCEMENT, "x");
+            busy.append(EventNames.ANNOUNCEMENT, "x", false);
           }
           return null;
         };

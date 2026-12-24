@@ -41,7 +41,8 @@ public class EventStreamService {
   /**
    * {@code connected}, then the missed events or a {@code reset}, then live events.
    *
-   * @param lastEventId last id the client has seen; without one it only gets live events
+   * <p>Without a last id, a broadcast stream starts with live events and a finite one at its
+   * beginning. The response ends after the last event of a finite stream.
    */
   public Flux<ServerSentEvent<String>> open(StreamKey stream, @Nullable String lastEventId) {
     return Flux.using(
@@ -50,6 +51,22 @@ public class EventStreamService {
             Heartbeat.during(events(stream, lastEventId, connection), properties.heartbeat())
                 .takeUntilOther(connection.completion()),
         connections::close);
+  }
+
+  /**
+   * Like {@link #open}, but empty when the stream does not exist or the client has already seen its
+   * end. Browsers reconnect after every end of a response, so they have to be told to stop.
+   */
+  public Mono<Flux<ServerSentEvent<String>>> openUnlessSeen(
+      StreamKey stream, @Nullable String lastEventId) {
+    return store
+        .latest(stream)
+        .filter(latest -> !(latest.last() && isId(lastEventId, latest.id())))
+        .map(_ -> open(stream, lastEventId));
+  }
+
+  private static boolean isId(@Nullable String text, EventId id) {
+    return text != null && EventId.parse(text).filter(id::equals).isPresent();
   }
 
   /**
@@ -69,7 +86,9 @@ public class EventStreamService {
 
   private Mono<Start> startAfter(StreamKey stream, @Nullable String lastEventId) {
     if (!StringUtils.hasText(lastEventId)) {
-      return store.latestId(stream).map(Start::live).defaultIfEmpty(Start.live(null));
+      return stream.isFinite()
+          ? store.history(stream).map(Start::fromBeginning)
+          : store.latest(stream).map(Start::live).defaultIfEmpty(Start.live(null));
     }
     return EventId.parse(lastEventId)
         .map(id -> store.replayAfter(stream, id).map(replay -> Start.of(id, replay)))
@@ -78,7 +97,7 @@ public class EventStreamService {
 
   private Mono<Start> startAfterMalformedId(StreamKey stream) {
     return store
-        .latestId(stream)
+        .latest(stream)
         .map(latest -> Start.reset(ResetReason.MALFORMED_EVENT_ID, latest))
         .defaultIfEmpty(Start.reset(ResetReason.MALFORMED_EVENT_ID, null));
   }
@@ -87,7 +106,7 @@ public class EventStreamService {
       StreamKey stream, Connection connection, Start start, Mailbox mailbox) {
     var connected =
         new SseEvent.Connected(
-            properties.instance(), stream.name(), connection.id(), start.missed().size());
+            properties.instance(), stream.type(), connection.id(), start.missed().size());
     var first = sse(connected).retry(properties.retry());
     var connectedId = start.connectedId();
     if (connectedId != null) {
@@ -98,9 +117,13 @@ public class EventStreamService {
     if (reset != null) {
       preamble = preamble.concatWithValues(sse(reset).id(start.resetId()).build());
     }
+    if (start.ended()) {
+      return preamble;
+    }
     return preamble.concatWith(
         Flux.fromIterable(start.missed())
             .concatWith(mailbox.events().filter(start::isNew))
+            .takeUntil(StoredEvent::last)
             .map(EventStreamService::sse));
   }
 
@@ -119,25 +142,40 @@ public class EventStreamService {
    * Where a connection starts.
    *
    * @param position live events up to this id are already covered, null if there is no such id
+   * @param ended whether the position is the end of the stream, so that nothing can follow
    */
   private record Start(
-      SseEvent.@Nullable Reset reset, List<StoredEvent> missed, @Nullable EventId position) {
+      SseEvent.@Nullable Reset reset,
+      List<StoredEvent> missed,
+      @Nullable EventId position,
+      boolean ended) {
 
     /** Only events after the newest one, for a client without an id. */
-    static Start live(@Nullable EventId latest) {
-      return new Start(null, List.of(), latest);
+    static Start live(@Nullable StoredEvent latest) {
+      return at(null, latest);
+    }
+
+    /** The whole stream, for a client without an id. */
+    static Start fromBeginning(List<StoredEvent> history) {
+      return new Start(null, history, history.isEmpty() ? null : history.getLast().id(), false);
     }
 
     static Start of(EventId lastId, Replay replay) {
       return switch (replay) {
         case Replay.Resumed(var missed) ->
-            new Start(null, missed, missed.isEmpty() ? lastId : missed.getLast().id());
+            new Start(null, missed, missed.isEmpty() ? lastId : missed.getLast().id(), false);
         case Replay.Lost(var reason, var latest) -> reset(reason, latest);
       };
     }
 
-    static Start reset(ResetReason reason, @Nullable EventId latest) {
-      return new Start(new SseEvent.Reset(reason), List.of(), latest);
+    static Start reset(ResetReason reason, @Nullable StoredEvent latest) {
+      return at(new SseEvent.Reset(reason), latest);
+    }
+
+    private static Start at(SseEvent.@Nullable Reset reset, @Nullable StoredEvent latest) {
+      return latest == null
+          ? new Start(reset, List.of(), null, false)
+          : new Start(reset, List.of(), latest.id(), latest.last());
     }
 
     /**

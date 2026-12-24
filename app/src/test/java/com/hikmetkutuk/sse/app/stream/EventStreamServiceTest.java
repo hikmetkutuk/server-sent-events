@@ -17,6 +17,7 @@ import com.hikmetkutuk.sse.app.store.StoredEvent;
 import com.hikmetkutuk.sse.app.store.StreamKey;
 import java.time.Clock;
 import java.time.Duration;
+import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
@@ -35,7 +36,7 @@ class EventStreamServiceTest {
   private static final int CAPACITY = 8;
 
   private final SseProperties properties =
-      new SseProperties("app1", RETRY, Duration.ofSeconds(15), CAPACITY, RETENTION);
+      new SseProperties("app1", RETRY, Duration.ofSeconds(15), CAPACITY, RETENTION, 100, RETRY);
   private final EventSerializer serializer = new EventSerializer(JsonMapper.builder().build());
   private final EventStore store = new MemoryEventStore(properties, serializer, Clock.systemUTC());
   private final ConnectionRegistry connections = new ConnectionRegistry(properties);
@@ -262,8 +263,13 @@ class EventStreamServiceTest {
     }
 
     @Override
-    public Mono<EventId> latestId(StreamKey stream) {
-      return delegate.append(stream, event).then(delegate.latestId(stream));
+    public Mono<StoredEvent> latest(StreamKey stream) {
+      return delegate.append(stream, event).then(delegate.latest(stream));
+    }
+
+    @Override
+    public Mono<List<StoredEvent>> history(StreamKey stream) {
+      return delegate.append(stream, event).then(delegate.history(stream));
     }
 
     @Override

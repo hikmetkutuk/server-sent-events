@@ -12,6 +12,8 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  * @param heartbeat interval of the {@code : ping} comment
  * @param mailboxCapacity live events buffered per connection before a slow client is cut
  * @param activityRetention events kept for replay on the activity stream
+ * @param maxOrderStreams order streams kept at the same time; further orders are rejected
+ * @param orderStep time an order stays in each status
  */
 @ConfigurationProperties("sse")
 public record SseProperties(
@@ -19,7 +21,9 @@ public record SseProperties(
     Duration retry,
     Duration heartbeat,
     int mailboxCapacity,
-    int activityRetention) {
+    int activityRetention,
+    int maxOrderStreams,
+    Duration orderStep) {
 
   private static final int MIN_MAILBOX_CAPACITY = 8;
 
@@ -43,6 +47,10 @@ public record SseProperties(
     if (activityRetention < 1) {
       throw new IllegalArgumentException("sse.activity-retention must be positive");
     }
+    if (maxOrderStreams < 1) {
+      throw new IllegalArgumentException("sse.max-order-streams must be positive");
+    }
+    requirePositive("sse.order-step", orderStep);
   }
 
   /** The binder passes null for a missing property. */
