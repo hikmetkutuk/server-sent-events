@@ -14,6 +14,7 @@ class SsePropertiesTest {
 
   private static final Map<String, String> VALID =
       Map.of(
+          "sse.slow-client-delay", "0s",
           "sse.instance", "app1",
           "sse.retry", "3s",
           "sse.heartbeat", "15s",
@@ -54,7 +55,8 @@ class SsePropertiesTest {
     "sse.mailbox-capacity, 131072",
     "sse.activity-retention, 0",
     "sse.max-order-streams, 0",
-    "sse.order-step, 0s"
+    "sse.order-step, 0s",
+    "sse.slow-client-delay, -1ms"
   })
   void invalidValueFailsTheStartup(String name, String value) {
     runner()

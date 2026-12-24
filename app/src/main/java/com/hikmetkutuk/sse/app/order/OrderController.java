@@ -29,10 +29,12 @@ class OrderController {
 
   private final OrderService orders;
   private final EventStreamService streams;
+  private final SseExchange exchange;
 
-  OrderController(OrderService orders, EventStreamService streams) {
+  OrderController(OrderService orders, EventStreamService streams, SseExchange exchange) {
     this.orders = orders;
     this.streams = streams;
+    this.exchange = exchange;
   }
 
   /** {@code Location} is the event stream, where the client follows the order. */
@@ -56,7 +58,7 @@ class OrderController {
       @PathVariable UUID id, ServerHttpRequest request, ServerHttpResponse response) {
     return streams
         .openUnlessSeen(StreamKey.order(id), SseExchange.lastEventId(request))
-        .map(events -> SseExchange.respond(response, events))
+        .map(events -> exchange.respond(request, response, events))
         .defaultIfEmpty(ResponseEntity.noContent().build());
   }
 }

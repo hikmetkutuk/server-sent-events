@@ -5,12 +5,16 @@ import com.hikmetkutuk.sse.app.event.EventId;
 import com.hikmetkutuk.sse.app.event.EventSerializer;
 import com.hikmetkutuk.sse.app.event.ResetReason;
 import com.hikmetkutuk.sse.app.event.SseEvent;
+import com.hikmetkutuk.sse.app.metrics.StreamMetrics;
 import com.hikmetkutuk.sse.app.store.EventStore;
 import com.hikmetkutuk.sse.app.store.Mailbox;
 import com.hikmetkutuk.sse.app.store.Replay;
+import com.hikmetkutuk.sse.app.store.SlowClientException;
 import com.hikmetkutuk.sse.app.store.StoredEvent;
 import com.hikmetkutuk.sse.app.store.StreamKey;
+import java.time.Duration;
 import java.util.List;
+import java.util.function.Function;
 import org.jspecify.annotations.Nullable;
 import org.springframework.http.codec.ServerSentEvent;
 import org.springframework.stereotype.Service;
@@ -18,23 +22,30 @@ import org.springframework.util.StringUtils;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
-/** Opens resumable SSE connections on the streams of the {@link EventStore}. */
+/** Opens SSE connections: resumable ones on the {@link EventStore}, and the dashboard. */
 @Service
 public class EventStreamService {
+
+  static final Duration METRICS_INTERVAL = Duration.ofSeconds(2);
+
+  private static final String DASHBOARD = "dashboard";
 
   private final EventStore store;
   private final EventSerializer serializer;
   private final ConnectionRegistry connections;
+  private final StreamMetrics metrics;
   private final SseProperties properties;
 
   public EventStreamService(
       EventStore store,
       EventSerializer serializer,
       ConnectionRegistry connections,
+      StreamMetrics metrics,
       SseProperties properties) {
     this.store = store;
     this.serializer = serializer;
     this.connections = connections;
+    this.metrics = metrics;
     this.properties = properties;
   }
 
@@ -45,12 +56,19 @@ public class EventStreamService {
    * beginning. The response ends after the last event of a finite stream.
    */
   public Flux<ServerSentEvent<String>> open(StreamKey stream, @Nullable String lastEventId) {
-    return Flux.using(
-        connections::open,
-        connection ->
-            Heartbeat.during(events(stream, lastEventId, connection), properties.heartbeat())
-                .takeUntilOther(connection.completion()),
-        connections::close);
+    return connect(connection -> events(stream, lastEventId, connection));
+  }
+
+  /** {@code connected}, then a snapshot of the counters at every interval, starting at once. */
+  public Flux<ServerSentEvent<String>> openDashboard() {
+    return connect(connection -> {
+      // Only the tick waits for a client without demand, so the snapshot is always fresh.
+      var snapshots =
+          Flux.interval(Duration.ZERO, METRICS_INTERVAL)
+              .onBackpressureLatest()
+              .map(_ -> sse(metrics.snapshot()).build());
+      return Flux.just(connected(DASHBOARD, connection, 0).build()).concatWith(snapshots);
+    });
   }
 
   /**
@@ -65,6 +83,17 @@ public class EventStreamService {
         .map(_ -> open(stream, lastEventId));
   }
 
+  /** What every connection has: registration, heartbeat and an end from the server. */
+  private Flux<ServerSentEvent<String>> connect(
+      Function<Connection, Flux<ServerSentEvent<String>>> events) {
+    return Flux.using(
+        connections::open,
+        connection ->
+            Heartbeat.during(events.apply(connection), properties.heartbeat())
+                .takeUntilOther(connection.completion()),
+        connections::close);
+  }
+
   private static boolean isId(@Nullable String text, EventId id) {
     return text != null && EventId.parse(text).filter(id::equals).isPresent();
   }
@@ -76,12 +105,13 @@ public class EventStreamService {
   private Flux<ServerSentEvent<String>> events(
       StreamKey stream, @Nullable String lastEventId, Connection connection) {
     return Flux.usingWhen(
-        store.live(stream),
-        mailbox ->
-            startAfter(stream, lastEventId)
-                .flatMapMany(start -> render(stream, connection, start, mailbox))
-                .takeUntilOther(mailbox.overflow()),
-        mailbox -> Mono.fromRunnable(mailbox::close));
+            store.live(stream),
+            mailbox ->
+                startAfter(stream, lastEventId)
+                    .flatMapMany(start -> render(stream, connection, start, mailbox))
+                    .takeUntilOther(mailbox.overflow()),
+            mailbox -> Mono.fromRunnable(mailbox::close))
+        .doOnError(SlowClientException.class, _ -> metrics.connectionDropped());
   }
 
   private Mono<Start> startAfter(StreamKey stream, @Nullable String lastEventId) {
@@ -104,10 +134,7 @@ public class EventStreamService {
 
   private Flux<ServerSentEvent<String>> render(
       StreamKey stream, Connection connection, Start start, Mailbox mailbox) {
-    var connected =
-        new SseEvent.Connected(
-            properties.instance(), stream.type(), connection.id(), start.missed().size());
-    var first = sse(connected).retry(properties.retry());
+    var first = connected(stream.type(), connection, start.missed().size());
     var connectedId = start.connectedId();
     if (connectedId != null) {
       first.id(connectedId.toString());
@@ -122,9 +149,24 @@ public class EventStreamService {
     }
     return preamble.concatWith(
         Flux.fromIterable(start.missed())
+            .doOnNext(_ -> countReplayed(start))
             .concatWith(mailbox.events().filter(start::isNew))
             .takeUntil(StoredEvent::last)
+            .doOnNext(_ -> metrics.eventSent())
             .map(EventStreamService::sse));
+  }
+
+  /** A first visit to a finite stream gets its history as well, but has not missed anything. */
+  private void countReplayed(Start start) {
+    if (start.resumed()) {
+      metrics.eventReplayed();
+    }
+  }
+
+  private ServerSentEvent.Builder<String> connected(
+      String streamType, Connection connection, int replayed) {
+    return sse(new SseEvent.Connected(properties.instance(), streamType, connection.id(), replayed))
+        .retry(properties.retry());
   }
 
   private ServerSentEvent.Builder<String> sse(SseEvent event) {
@@ -141,12 +183,15 @@ public class EventStreamService {
   /**
    * Where a connection starts.
    *
+   * @param missed stored events to send before the live ones
+   * @param resumed whether the client came back with an id that the stream still knows
    * @param position live events up to this id are already covered, null if there is no such id
    * @param ended whether the position is the end of the stream, so that nothing can follow
    */
   private record Start(
       SseEvent.@Nullable Reset reset,
       List<StoredEvent> missed,
+      boolean resumed,
       @Nullable EventId position,
       boolean ended) {
 
@@ -157,13 +202,14 @@ public class EventStreamService {
 
     /** The whole stream, for a client without an id. */
     static Start fromBeginning(List<StoredEvent> history) {
-      return new Start(null, history, history.isEmpty() ? null : history.getLast().id(), false);
+      return new Start(
+          null, history, false, history.isEmpty() ? null : history.getLast().id(), false);
     }
 
     static Start of(EventId lastId, Replay replay) {
       return switch (replay) {
         case Replay.Resumed(var missed) ->
-            new Start(null, missed, missed.isEmpty() ? lastId : missed.getLast().id(), false);
+            new Start(null, missed, true, missed.isEmpty() ? lastId : missed.getLast().id(), false);
         case Replay.Lost(var reason, var latest) -> reset(reason, latest);
       };
     }
@@ -174,8 +220,8 @@ public class EventStreamService {
 
     private static Start at(SseEvent.@Nullable Reset reset, @Nullable StoredEvent latest) {
       return latest == null
-          ? new Start(reset, List.of(), null, false)
-          : new Start(reset, List.of(), latest.id(), latest.last());
+          ? new Start(reset, List.of(), false, null, false)
+          : new Start(reset, List.of(), false, latest.id(), latest.last());
     }
 
     /**

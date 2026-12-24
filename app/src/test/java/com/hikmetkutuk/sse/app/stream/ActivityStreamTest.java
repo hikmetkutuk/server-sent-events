@@ -41,6 +41,7 @@ class ActivityStreamTest {
   private static final String LAST_EVENT_ID = "Last-Event-ID";
   private static final String LAST_EVENT_ID_QUERY = "?lastEventId=";
   private static final Duration TIMEOUT = Duration.ofSeconds(10);
+  private static final String[] RANDOM_PORTS = {"--server.port=0", "--management.server.port=0"};
   private static final String LARGE = "x".repeat(64 * 1024);
 
   private final HttpClient http = HttpClient.newHttpClient();
@@ -214,8 +215,7 @@ class ActivityStreamTest {
   /** Without ending the streams first, graceful shutdown would wait for them for 30 seconds. */
   @Test
   void openStreamDoesNotDelayTheShutdown() throws Exception {
-    var context =
-        new SpringApplicationBuilder(ServerSentEventsApplication.class).run("--server.port=0");
+    var context = new SpringApplicationBuilder(ServerSentEventsApplication.class).run(RANDOM_PORTS);
     var otherPort = context.getEnvironment().getRequiredProperty("local.server.port", int.class);
     var lines = get(otherPort, "").body().iterator();
     nextEvent(lines);
@@ -235,8 +235,7 @@ class ActivityStreamTest {
   @CsvSource({"200, 1", "2000, 0"})
   void clientThatStopsReadingDoesNotDelayTheShutdown(int events, int openConnections)
       throws Exception {
-    var context =
-        new SpringApplicationBuilder(ServerSentEventsApplication.class).run("--server.port=0");
+    var context = new SpringApplicationBuilder(ServerSentEventsApplication.class).run(RANDOM_PORTS);
     var otherPort = context.getEnvironment().getRequiredProperty("local.server.port", int.class);
     var otherStore = context.getBean(EventStore.class);
     var otherConnections = context.getBean(ConnectionRegistry.class);

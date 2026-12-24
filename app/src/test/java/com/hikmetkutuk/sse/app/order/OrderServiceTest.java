@@ -31,7 +31,7 @@ class OrderServiceTest {
   private static final int RETENTION = 500;
 
   private final SseProperties properties =
-      new SseProperties("app1", STEP, STEP, 8, RETENTION, 100, STEP);
+      new SseProperties("app1", STEP, STEP, 8, RETENTION, 1_000, STEP, Duration.ZERO);
   private final Clock clock = Clock.fixed(NOW, ZoneOffset.UTC);
   private final EventStore store =
       new MemoryEventStore(properties, new EventSerializer(JsonMapper.builder().build()), clock);
@@ -118,6 +118,18 @@ class OrderServiceTest {
     time.advanceTimeBy(STEP);
 
     assertThat(listedAtDelivery).containsExactly(OrderStatus.CONFIRMED, OrderStatus.CONFIRMED);
+  }
+
+  @Test
+  void sampleOrdersAreValid() {
+    for (int i = 0; i < 200; i++) {
+      orders.placeSample().block(TIMEOUT);
+
+      var placed = orders.recent().getFirst();
+      var request = new OrderRequest(placed.item(), placed.quantity());
+      assertThat(request.validItem()).isEqualTo(placed.item());
+      assertThat(request.validQuantity()).isEqualTo(placed.quantity());
+    }
   }
 
   @Test

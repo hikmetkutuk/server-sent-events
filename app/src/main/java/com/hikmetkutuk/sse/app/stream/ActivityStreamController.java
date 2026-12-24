@@ -15,15 +15,17 @@ import reactor.core.publisher.Flux;
 class ActivityStreamController {
 
   private final EventStreamService streams;
+  private final SseExchange exchange;
 
-  ActivityStreamController(EventStreamService streams) {
+  ActivityStreamController(EventStreamService streams, SseExchange exchange) {
     this.streams = streams;
+    this.exchange = exchange;
   }
 
   @GetMapping(path = "/api/stream/activity", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
   ResponseEntity<Flux<ServerSentEvent<String>>> activity(
       ServerHttpRequest request, ServerHttpResponse response) {
     var events = streams.open(StreamKey.ACTIVITY, SseExchange.lastEventId(request));
-    return SseExchange.respond(response, events);
+    return exchange.respond(request, response, events);
   }
 }

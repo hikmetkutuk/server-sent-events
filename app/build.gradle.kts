@@ -12,6 +12,7 @@ val webDist = configurations.dependencyScope("webDist")
 val webDistFiles = configurations.resolvable("webDistFiles") { extendsFrom(webDist.get()) }
 
 dependencies {
+    implementation("org.springframework.boot:spring-boot-starter-actuator")
     implementation("org.springframework.boot:spring-boot-starter-webflux")
 
     testImplementation("org.springframework.boot:spring-boot-starter-webflux-test")

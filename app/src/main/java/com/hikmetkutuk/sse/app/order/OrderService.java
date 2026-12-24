@@ -10,6 +10,7 @@ import java.time.Clock;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.ThreadLocalRandom;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.DisposableBean;
@@ -23,7 +24,7 @@ import reactor.core.publisher.Sinks;
  * process: when the instance stops, its open orders stay where they are.
  */
 @Service
-class OrderService implements DisposableBean {
+public class OrderService implements DisposableBean {
 
   private static final Logger LOG = LoggerFactory.getLogger(OrderService.class);
 
@@ -60,6 +61,15 @@ class OrderService implements DisposableBean {
           .then(store.append(StreamKey.ACTIVITY, created(order)))
           .doOnSuccess(_ -> startProgress(order))
           .thenReturn(order);
+    });
+  }
+
+  /** Places an order with a random item and quantity, for generated traffic. */
+  public Mono<Void> placeSample() {
+    return Mono.defer(() -> {
+      var random = ThreadLocalRandom.current();
+      var item = OrderRequest.ITEMS.get(random.nextInt(OrderRequest.ITEMS.size()));
+      return place(item, random.nextInt(1, OrderRequest.MAX_QUANTITY + 1)).then();
     });
   }
 

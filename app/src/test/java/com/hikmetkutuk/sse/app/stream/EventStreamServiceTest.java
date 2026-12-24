@@ -8,6 +8,8 @@ import com.hikmetkutuk.sse.app.event.EventNames;
 import com.hikmetkutuk.sse.app.event.EventSerializer;
 import com.hikmetkutuk.sse.app.event.PublishedEvent;
 import com.hikmetkutuk.sse.app.event.PublishedEvent.Announcement;
+import com.hikmetkutuk.sse.app.event.SseEvent.Metrics;
+import com.hikmetkutuk.sse.app.metrics.StreamMetrics;
 import com.hikmetkutuk.sse.app.store.EventStore;
 import com.hikmetkutuk.sse.app.store.Mailbox;
 import com.hikmetkutuk.sse.app.store.MemoryEventStore;
@@ -15,6 +17,7 @@ import com.hikmetkutuk.sse.app.store.Replay;
 import com.hikmetkutuk.sse.app.store.SlowClientException;
 import com.hikmetkutuk.sse.app.store.StoredEvent;
 import com.hikmetkutuk.sse.app.store.StreamKey;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.List;
@@ -34,12 +37,15 @@ class EventStreamServiceTest {
   private static final Duration RETRY = Duration.ofSeconds(3);
   private static final int RETENTION = 3;
   private static final int CAPACITY = 8;
+  private static final String MISSED = "missed";
 
   private final SseProperties properties =
-      new SseProperties("app1", RETRY, Duration.ofSeconds(15), CAPACITY, RETENTION, 100, RETRY);
+      new SseProperties(
+          "app1", RETRY, Duration.ofSeconds(15), CAPACITY, RETENTION, 100, RETRY, Duration.ZERO);
   private final EventSerializer serializer = new EventSerializer(JsonMapper.builder().build());
   private final EventStore store = new MemoryEventStore(properties, serializer, Clock.systemUTC());
-  private final ConnectionRegistry connections = new ConnectionRegistry(properties);
+  private final StreamMetrics metrics = new StreamMetrics(new SimpleMeterRegistry(), properties);
+  private final ConnectionRegistry connections = new ConnectionRegistry(properties, metrics);
 
   private String append(String text) {
     var stored = store.append(StreamKey.ACTIVITY, new Announcement(text)).block(TIMEOUT);
@@ -57,7 +63,7 @@ class EventStreamServiceTest {
       @Nullable String lastEventId,
       int replayed,
       Consumer<ServerSentEvent<String>> connectedCheck) {
-    var streams = new EventStreamService(eventStore, serializer, connections, properties);
+    var streams = new EventStreamService(eventStore, serializer, connections, metrics, properties);
     return StepVerifier.create(streams.open(StreamKey.ACTIVITY, lastEventId))
         .assertNext(event -> {
           assertThat(event.event()).isEqualTo(EventNames.CONNECTED);
@@ -145,10 +151,10 @@ class EventStreamServiceTest {
   @Test
   void resumesWithMissedEventsThenLive() {
     var seen = append("seen");
-    append("missed");
+    append(MISSED);
 
     connect(seen, 1)
-        .assertNext(event -> assertText(event, "missed"))
+        .assertNext(event -> assertText(event, MISSED))
         .then(() -> append("live"))
         .assertNext(event -> assertText(event, "live"))
         .thenCancel()
@@ -233,7 +239,7 @@ class EventStreamServiceTest {
     var seen = append("seen");
     append("missed 1");
     append("missed 2");
-    var streams = new EventStreamService(store, serializer, connections, properties);
+    var streams = new EventStreamService(store, serializer, connections, metrics, properties);
 
     StepVerifier.create(streams.open(StreamKey.ACTIVITY, seen), 1)
         .expectNextCount(1)
@@ -246,6 +252,75 @@ class EventStreamServiceTest {
         .verify(TIMEOUT);
 
     assertThat(connections.size()).isZero();
+    var counted = metrics.snapshot();
+    assertThat(counted.dropped()).isOne();
+    assertThat(counted.connections()).isZero();
+  }
+
+  @Test
+  void countsStoredEventsAndTellsReplayedOnesApart() {
+    var seen = append("seen");
+    append(MISSED);
+
+    connect(seen, 1)
+        .expectNextCount(1)
+        .then(() -> append("live"))
+        .expectNextCount(1)
+        .then(() -> assertThat(metrics.snapshot()).isEqualTo(new Metrics("app1", 1, 2, 1, 0)))
+        .thenCancel()
+        .verify(TIMEOUT);
+
+    assertThat(metrics.snapshot()).isEqualTo(new Metrics("app1", 0, 2, 1, 0));
+  }
+
+  @Test
+  void dashboardStartsWithASnapshotAndRepeatsIt() {
+    var streams = new EventStreamService(store, serializer, connections, metrics, properties);
+    var almost = EventStreamService.METRICS_INTERVAL.minusMillis(1);
+
+    StepVerifier.withVirtualTime(streams::openDashboard)
+        .assertNext(event -> {
+          assertThat(event.event()).isEqualTo(EventNames.CONNECTED);
+          assertThat(event.id()).isNull();
+          assertThat(event.data()).contains("\"stream\":\"dashboard\"", "\"replayed\":0");
+        })
+        .assertNext(event -> assertMetrics(event, 0))
+        .then(metrics::eventSent)
+        .expectNoEvent(almost)
+        .thenAwait(Duration.ofMillis(1))
+        .assertNext(event -> assertMetrics(event, 1))
+        .thenCancel()
+        .verify(TIMEOUT);
+    assertThat(connections.size()).isZero();
+  }
+
+  private static void assertMetrics(ServerSentEvent<String> event, int sent) {
+    assertThat(event.event()).isEqualTo(EventNames.METRICS);
+    assertThat(event.id()).isNull();
+    assertThat(event.data())
+        .isEqualTo(
+            "{\"instance\":\"app1\",\"connections\":1,\"sent\":"
+                + sent
+                + ",\"replayed\":0,\"dropped\":0}");
+  }
+
+  /** The delay sits behind the mailbox, so the cut must not wait for it either. */
+  @Test
+  void slowedDownClientIsCutAtOnce() {
+    var streams = new EventStreamService(store, serializer, connections, metrics, properties);
+    var slow = SseExchange.slowDown(streams.open(StreamKey.ACTIVITY, null), Duration.ofMillis(200));
+
+    StepVerifier.create(slow)
+        .expectNextCount(1)
+        .then(() -> {
+          for (int i = 0; i < CAPACITY * 2; i++) {
+            append("live " + i);
+          }
+        })
+        .expectError(SlowClientException.class)
+        .verify(Duration.ofSeconds(1));
+
+    assertThat(metrics.snapshot().dropped()).isOne();
   }
 
   /** An event lands between opening the mailbox and reading history, as can happen with Redis. */

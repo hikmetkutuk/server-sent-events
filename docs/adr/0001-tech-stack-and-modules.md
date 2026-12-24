@@ -2,7 +2,7 @@
 
 ## Durum
 Kabul edildi (2026-12-17). 2026-12-22'de `reset` ölçütü değişti ve sürümler doğrulandı.
-2026-12-24'te akış testlerinin istemcisi değişti ve `memory` moduna sipariş akışı sınırı eklendi.
+2026-12-24'te akış testlerinin istemcisi değişti, `memory` moduna sipariş akışı sınırı eklendi ve duyuru ucunun açık kalması yazıldı.
 
 ## Bağlam
 `server-sent-events`, Spring WebFlux ile Server-Sent Events'i (SSE) uçtan uca gösteren bir rehber projesidir.
@@ -33,6 +33,13 @@ hook'lar TypeScript'i `tsconfig` ile tip denetiminden geçiriyor.
 - Spring WebFlux (Reactor Netty). Spring MVC ve `SseEmitter` kullanılmıyor.
 - Uç noktalar `@RestController` ile yazılır. `@RequestHeader("Last-Event-ID")` SSE'nin sözleşmesini metot imzasında
   gösterir. Fonksiyonel router karşılığı rehberde tek bir kod parçasıyla anlatılır.
+- `POST /api/announcements` her profilde açıktır ve kimlik doğrulaması istemez, çünkü duyuru senaryonun sıradan bir
+  parçasıdır ve çok satırlı `data` örneğini o verir. Metin en çok 500 karakterdir. `/api/lab/**` ise yalnızca `demo`
+  profilinde vardır.
+- Bu yüzden uygulamaya erişen herkes bütün aktivite istemcilerine istediği metni gönderebilir ve son 500 olaylık
+  yeniden oynatma penceresini doldurabilir. Pencere dolunca geride kalan istemci `reset` alır. Duyuruyu kapatmak
+  pencereyi korumaya yetmez, sipariş olayları da aynı akışa yazılır. Uygulama güvenilmeyen kullanıcılara
+  açılacaksa önce duyuruya yetki, iki uca da istemci başına istek sınırı eklenmelidir.
 
 ### Modüller
 

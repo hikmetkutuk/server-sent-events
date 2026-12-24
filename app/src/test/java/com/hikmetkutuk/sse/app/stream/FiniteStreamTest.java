@@ -7,9 +7,12 @@ import com.hikmetkutuk.sse.app.event.EventNames;
 import com.hikmetkutuk.sse.app.event.EventSerializer;
 import com.hikmetkutuk.sse.app.event.OrderStatus;
 import com.hikmetkutuk.sse.app.event.PublishedEvent.OrderStatusChanged;
+import com.hikmetkutuk.sse.app.event.SseEvent.Metrics;
+import com.hikmetkutuk.sse.app.metrics.StreamMetrics;
 import com.hikmetkutuk.sse.app.store.EventStore;
 import com.hikmetkutuk.sse.app.store.MemoryEventStore;
 import com.hikmetkutuk.sse.app.store.StreamKey;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -32,12 +35,14 @@ class FiniteStreamTest {
   private static final UUID ORDER_ID = new UUID(0, 1);
   private static final StreamKey ORDER = StreamKey.order(ORDER_ID);
 
-  private final SseProperties properties = new SseProperties("app1", LONG, LONG, 8, 3, 100, LONG);
+  private final SseProperties properties =
+      new SseProperties("app1", LONG, LONG, 8, 3, 100, LONG, Duration.ZERO);
   private final EventSerializer serializer = new EventSerializer(JsonMapper.builder().build());
   private final EventStore store = new MemoryEventStore(properties, serializer, Clock.systemUTC());
-  private final ConnectionRegistry connections = new ConnectionRegistry(properties);
+  private final StreamMetrics metrics = new StreamMetrics(new SimpleMeterRegistry(), properties);
+  private final ConnectionRegistry connections = new ConnectionRegistry(properties, metrics);
   private final EventStreamService streams =
-      new EventStreamService(store, serializer, connections, properties);
+      new EventStreamService(store, serializer, connections, metrics, properties);
 
   private String append(OrderStatus status) {
     var event = new OrderStatusChanged(ORDER_ID, status, Instant.EPOCH, "app1");
@@ -84,6 +89,27 @@ class FiniteStreamTest {
         .assertNext(event -> assertStatus(event, OrderStatus.DELIVERED))
         .expectComplete()
         .verify(TIMEOUT);
+  }
+
+  /** The first visit gets the whole history, but it did not miss anything. */
+  @Test
+  void onlyAClientThatCameBackCountsAsReplayed() {
+    var seen = append(OrderStatus.CREATED);
+    append(OrderStatus.DELIVERED);
+
+    StepVerifier.create(open(null))
+        .assertNext(event -> assertConnected(event, 2))
+        .expectNextCount(2)
+        .expectComplete()
+        .verify(TIMEOUT);
+    assertThat(metrics.snapshot()).isEqualTo(new Metrics("app1", 0, 2, 0, 0));
+
+    StepVerifier.create(open(seen))
+        .assertNext(event -> assertConnected(event, 1))
+        .expectNextCount(1)
+        .expectComplete()
+        .verify(TIMEOUT);
+    assertThat(metrics.snapshot()).isEqualTo(new Metrics("app1", 0, 3, 1, 0));
   }
 
   /** The id of the reset is the end of the stream, so the next reconnect finds nothing to send. */

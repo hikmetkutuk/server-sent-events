@@ -1,8 +1,11 @@
 package com.hikmetkutuk.sse.app.stream;
 
 import com.hikmetkutuk.sse.app.SseProperties;
+import com.hikmetkutuk.sse.app.metrics.StreamMetrics;
 import java.time.Duration;
-import java.util.Set;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import org.springframework.context.SmartLifecycle;
 import org.springframework.stereotype.Component;
@@ -16,12 +19,14 @@ import org.springframework.stereotype.Component;
 public class ConnectionRegistry implements SmartLifecycle {
 
   private final Duration retry;
-  private final Set<Connection> connections = ConcurrentHashMap.newKeySet();
+  private final StreamMetrics metrics;
+  private final Map<UUID, Connection> connections = new ConcurrentHashMap<>();
   private volatile boolean running;
   private volatile boolean stopping;
 
-  public ConnectionRegistry(SseProperties properties) {
+  public ConnectionRegistry(SseProperties properties, StreamMetrics metrics) {
     this.retry = properties.retry();
+    this.metrics = metrics;
   }
 
   /** Fails with {@link ServerStoppingException} during shutdown. */
@@ -30,8 +35,9 @@ public class ConnectionRegistry implements SmartLifecycle {
       throw new ServerStoppingException(retry);
     }
     var connection = new Connection();
-    connections.add(connection);
-    // stop() may have walked the set just before the add.
+    connections.put(connection.id(), connection);
+    metrics.connectionOpened();
+    // stop() may have walked the map just before the put.
     if (stopping) {
       connection.complete();
     }
@@ -39,7 +45,19 @@ public class ConnectionRegistry implements SmartLifecycle {
   }
 
   void close(Connection connection) {
-    connections.remove(connection);
+    if (connections.remove(connection.id()) != null) {
+      metrics.connectionClosed();
+    }
+  }
+
+  /**
+   * Ends the response of one connection, as a failing server or proxy would. The client reconnects
+   * and resumes. False when this instance has no such connection.
+   */
+  public boolean drop(UUID connectionId) {
+    var found = Optional.ofNullable(connections.get(connectionId));
+    found.ifPresent(Connection::complete);
+    return found.isPresent();
   }
 
   int size() {
@@ -55,7 +73,7 @@ public class ConnectionRegistry implements SmartLifecycle {
   @Override
   public void stop() {
     stopping = true;
-    connections.forEach(Connection::complete);
+    connections.values().forEach(Connection::complete);
     running = false;
   }
 

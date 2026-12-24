@@ -1,0 +1,3 @@
+# Turns on the lab: /api/lab/** and ?slow=true.
+sse:
+  slow-client-delay: 100ms

@@ -4,9 +4,13 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.hikmetkutuk.sse.app.SseProperties;
 import com.hikmetkutuk.sse.app.event.EventSerializer;
+import com.hikmetkutuk.sse.app.metrics.StreamMetrics;
 import com.hikmetkutuk.sse.app.store.MemoryEventStore;
 import com.hikmetkutuk.sse.app.stream.ConnectionRegistry;
 import com.hikmetkutuk.sse.app.stream.EventStreamService;
+import com.hikmetkutuk.sse.app.stream.SseExchange;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.time.Clock;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -30,7 +34,9 @@ import org.springframework.test.web.reactive.server.WebTestClient;
   MemoryEventStore.class,
   EventSerializer.class,
   EventStreamService.class,
-  ConnectionRegistry.class
+  ConnectionRegistry.class,
+  SseExchange.class,
+  StreamMetrics.class
 })
 class OrderControllerTest {
 
@@ -45,11 +51,16 @@ class OrderControllerTest {
   /** The slice leaves out the configuration of the application. */
   @TestConfiguration(proxyBeanMethods = false)
   @EnableConfigurationProperties(SseProperties.class)
-  static class ClockConfig {
+  static class SliceConfig {
 
     @Bean
     Clock clock() {
       return Clock.systemUTC();
+    }
+
+    @Bean
+    MeterRegistry meterRegistry() {
+      return new SimpleMeterRegistry();
     }
   }
 

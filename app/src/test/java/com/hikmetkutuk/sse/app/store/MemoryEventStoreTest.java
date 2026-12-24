@@ -46,7 +46,7 @@ class MemoryEventStoreTest {
 
   private MemoryEventStore newStore() {
     return new MemoryEventStore(
-        new SseProperties("test", SECOND, SECOND, 8, 3, MAX_ORDERS, SECOND),
+        new SseProperties("test", SECOND, SECOND, 8, 3, MAX_ORDERS, SECOND, Duration.ZERO),
         new EventSerializer(JsonMapper.builder().build()),
         clock);
   }

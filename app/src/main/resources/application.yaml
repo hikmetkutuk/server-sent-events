@@ -6,6 +6,16 @@ spring:
       # Otherwise a quantity of 9.9 would silently become 9.
       accept-float-as-int: false
 
+# Never on the public port.
+management:
+  server:
+    address: 127.0.0.1
+    port: 8081
+  endpoints:
+    web:
+      exposure:
+        include: health,metrics
+
 sse:
   instance: local
   retry: 3s
@@ -16,3 +26,5 @@ sse:
   # A delivered order keeps its stream for an hour, so this also limits the orders per hour.
   max-order-streams: 10000
   order-step: 2500ms
+  # Zero ignores ?slow=true. The demo profile turns it on.
+  slow-client-delay: 0ms

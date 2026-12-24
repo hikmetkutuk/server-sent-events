@@ -14,6 +14,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  * @param activityRetention events kept for replay on the activity stream
  * @param maxOrderStreams order streams kept at the same time; further orders are rejected
  * @param orderStep time an order stays in each status
+ * @param slowClientDelay delay per event for clients that ask to be slow, zero to ignore them
  */
 @ConfigurationProperties("sse")
 public record SseProperties(
@@ -23,7 +24,8 @@ public record SseProperties(
     int mailboxCapacity,
     int activityRetention,
     int maxOrderStreams,
-    Duration orderStep) {
+    Duration orderStep,
+    Duration slowClientDelay) {
 
   private static final int MIN_MAILBOX_CAPACITY = 8;
 
@@ -51,6 +53,7 @@ public record SseProperties(
       throw new IllegalArgumentException("sse.max-order-streams must be positive");
     }
     requirePositive("sse.order-step", orderStep);
+    requireValidSlowClientDelay(slowClientDelay);
   }
 
   /** The binder passes null for a missing property. */
@@ -61,6 +64,12 @@ public record SseProperties(
   private static void requirePositive(String name, @Nullable Duration value) {
     if (value == null || !value.isPositive()) {
       throw new IllegalArgumentException(name + " must be a positive duration");
+    }
+  }
+
+  private static void requireValidSlowClientDelay(@Nullable Duration value) {
+    if (value == null || value.isNegative()) {
+      throw new IllegalArgumentException("sse.slow-client-delay must not be negative");
     }
   }
 }

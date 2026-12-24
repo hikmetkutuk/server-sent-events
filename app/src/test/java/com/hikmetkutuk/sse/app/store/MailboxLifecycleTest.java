@@ -4,8 +4,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.hikmetkutuk.sse.app.SseProperties;
 import com.hikmetkutuk.sse.app.event.EventSerializer;
+import com.hikmetkutuk.sse.app.metrics.StreamMetrics;
 import com.hikmetkutuk.sse.app.stream.ConnectionRegistry;
 import com.hikmetkutuk.sse.app.stream.EventStreamService;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.time.Clock;
 import java.time.Duration;
 import org.junit.jupiter.api.Test;
@@ -19,13 +21,21 @@ class MailboxLifecycleTest {
 
   private final SseProperties properties =
       new SseProperties(
-          "test", Duration.ofSeconds(3), Duration.ofSeconds(15), 8, 3, 100, Duration.ofSeconds(1));
+          "test",
+          Duration.ofSeconds(3),
+          Duration.ofSeconds(15),
+          8,
+          3,
+          100,
+          Duration.ofSeconds(1),
+          Duration.ZERO);
   private final EventSerializer serializer = new EventSerializer(JsonMapper.builder().build());
   private final MemoryEventStore store =
       new MemoryEventStore(properties, serializer, Clock.systemUTC());
-  private final ConnectionRegistry connections = new ConnectionRegistry(properties);
+  private final StreamMetrics metrics = new StreamMetrics(new SimpleMeterRegistry(), properties);
+  private final ConnectionRegistry connections = new ConnectionRegistry(properties, metrics);
   private final EventStreamService streams =
-      new EventStreamService(store, serializer, connections, properties);
+      new EventStreamService(store, serializer, connections, metrics, properties);
 
   @Test
   void isClosedWhenTheClientDisconnects() {
