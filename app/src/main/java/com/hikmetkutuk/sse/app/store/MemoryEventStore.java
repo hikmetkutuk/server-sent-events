@@ -11,11 +11,13 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 
 /** Keeps events in this process. Subscribers of another instance do not see them. */
 @Component
+@ConditionalOnProperty(name = "sse.store", havingValue = "memory")
 public class MemoryEventStore implements EventStore {
 
   /** A finite stream only holds a few events, so it is never trimmed. */

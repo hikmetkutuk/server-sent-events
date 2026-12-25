@@ -3,6 +3,8 @@
 ## Durum
 Kabul edildi (2026-12-17). 2026-12-22'de `reset` ölçütü değişti ve sürümler doğrulandı.
 2026-12-24'te akış testlerinin istemcisi değişti, `memory` moduna sipariş akışı sınırı eklendi ve duyuru ucunun açık kalması yazıldı.
+2026-12-25'te Redis deposu yazıldı; `last` alanı, sipariş yazma betiği ve komut zaman aşımları eklendi.
+Aynı gün Redis kesintisinde dönen yanıt ve siparişin yeniden denemesi yazıldı.
 
 ## Bağlam
 `server-sent-events`, Spring WebFlux ile Server-Sent Events'i (SSE) uçtan uca gösteren bir rehber projesidir.
@@ -75,13 +77,21 @@ graph TD
   Teslim edilen siparişin akışı `EXPIRE` ile silinir, ardından yeniden bağlanan istemci `204 No Content` alır.
 - Redis girdi kimliği doğrudan SSE `id`'si olur. Kimliği Redis ürettiği için instance saatlerinin kayması sırayı
   bozmaz.
-- Girdi alanları: `type`, `payload` (Jackson 3 ile tek satır JSON), `publishedBy`. `metrics` anlık görüntü olduğu
-  için depoya yazılmaz.
+- Girdi alanları: `type`, `payload` (Jackson 3 ile tek satır JSON), `publishedBy`. Duyurunun
+  `payload`'u düz metindir. Akışı bitiren olay ayrıca `last` alanını taşır. `metrics` anlık görüntü olduğu için
+  depoya yazılmaz.
+- Sipariş olayı kısa bir Lua betiğiyle yazılır. Betik `XADD` ile `EXPIRE`'ı birlikte çalıştırır. İki ayrı komutun
+  arasında oluşan hata, ömrü olmayan bir akış bırakabilirdi. Ömür ilk olaydan başlayarak 24 saattir, `DELIVERED`
+  gelince 1 saate iner.
 - Her instance her akış için tek bir canlı okuyucu (`XREAD BLOCK`) çalıştırır ve olayları yerel `Sinks.Many` ile
   abonelerine dağıtır. Sipariş okuyucusu yalnızca o instance'ta o siparişe abone varken açıktır (`refCount`).
   Redis bağlantı sayısı abone sayısıyla değil, instance ve izlenen akış sayısıyla büyür.
 - Okuyucu, kalıcı tek bir Lettuce bağlantısı üzerinde kendi döngümüzdür. Son okunan kimliği tutar ve hatadan sonra
-  oradan devam eder.
+  oradan devam eder. Aktivite okuyucusu ilk aboneyle açılır ve instance durana kadar açık kalır.
+- `XREAD` 5 sn bekler ve zaman aşımı 10 sn'dir. Diğer komutlar `spring.data.redis.timeout` (2 sn) ile sınırlıdır.
+  Lettuce, bağlantı kopukken gelen komutları kuyruğa almaz, reddeder.
+- Okuyucu uzun süre kopuk kalır ve kaçırdığı olaylar bu sırada kırpılırsa açık istemciler bunu fark etmez, çünkü
+  `reset` yalnızca yeniden bağlanan istemciye gider.
 - Yeniden oynatma üç adımda yapılır. Önce canlı akışa abone olunur ve gelenler tamponlanır. Sonra
   `XRANGE lastId +` ile, sınır dahil okunup kaçırılanlar gönderilir. En son canlı akışa geçilir ve yeniden oynatmada gönderilen
   kimlikler süzülür. Bu sırayla ne boşluk kalır ne de bir olay iki kez gider.
@@ -95,8 +105,15 @@ graph TD
   `ms` korunur. Mod `sse.store=memory|redis` ayarıyla seçilir (`@ConditionalOnProperty`).
 - `memory` modunda aynı anda en çok `sse.max-order-streams` (10000) sipariş akışı tutulur. Sınır dolunca yeni sipariş
   `503` ve `Retry-After` alır. Süresi dolan akışlar yeni sipariş gelirken, en sık dakikada bir silinir. Sınır bütün
-  istemciler için ortaktır. İstemci başına istek sınırı henüz yok.
-- Redis erişilemezse yayın uçları `503` ve `ProblemDetail` döner.
+  istemciler için ortaktır. İstemci başına istek sınırı henüz yok. `redis` modunda sipariş akışı
+  sayısı sınırlanmaz, akışlar yalnızca ömürleri dolunca silinir.
+- Redis erişilemezse yayın uçları ve yeni SSE bağlantıları `503`, `ProblemDetail` ve `Retry-After: 5` alır. Açık
+  akışlar kopmaz. Redis'in reddettiği bir komut (ör. yanlış anahtar tipi) kesinti sayılmaz ve `500` döner.
+- Sipariş, kendi akışına ilk olay yazılınca verilmiş sayılır. Bu yazım başarısız olursa istemci `503` alır ve sipariş
+  listeye girmez. `order-created` duyurusu ve sonraki adımlar depo erişilemezse artan beklemeyle (0,5 sn'den 10 sn'ye)
+  en çok 30 kez yeniden denenir. Birkaç dakikadan uzun kesintide sipariş olduğu yerde kalır ve hata loglanır.
+- Zaman aşımına uğrayan `XADD` yazılmış olabilir, bu yüzden yeniden deneme bir olayı ikileyebilir. Bu kabul edildi:
+  her olay siparişin bütün durumunu taşır, aynı durumun ikinci kez gelmesi istemcide bir şey değiştirmez.
 - İmaj compose'da ve Testcontainers'ta sabittir: `redis:8.12.2-alpine`. BSD lisanslı Valkey aynı komutları
   destekler, README'de not olarak geçer.
 
@@ -144,8 +161,8 @@ graph TD
 ### Olumsuz
 - Yeniden oynatma ile canlı akışı birleştirmek dikkat ister. Tampon, süzme ve sıralama hatalarını ancak testler
   yakalar.
-- Instance başına tek okuyucu, okuyucunun Redis hatasından sonra yeniden başlamasını gerektirir. Bu davranış
-  ayrıca tasarlanacak.
+- Instance başına tek okuyucu, okuyucunun Redis hatasından sonra yeniden başlamasını gerektirir. Okuyucu 0,5 sn'den
+  5 sn'ye artan beklemeyle sınırsız dener ve son okuduğu kimlikten devam eder.
 - `web` projesi build'e Node, npm bağımlılıkları ve bir kilit dosyası ekler. İlk derleme Node indirdiği için yavaştır.
 - Ham görünüm ikinci bir bağlantı açar. Rehberde bunun neden gerektiği anlatılmalı.
 - Testcontainers ve uçtan uca testler Docker gerektirir. Playwright ayrıca Chromium indirir.

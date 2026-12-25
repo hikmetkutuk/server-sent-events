@@ -5,9 +5,18 @@ spring:
     deserialization:
       # Otherwise a quantity of 9.9 would silently become 9.
       accept-float-as-int: false
+  data:
+    redis:
+      # Reads that wait for events get more time, see RedisCommandTimeouts.
+      timeout: 2s
 
 # Never on the public port.
 management:
+  health:
+    redis:
+      # The memory store runs without Redis. With the Redis store, open streams survive an outage,
+      # so Redis being down must not mark the instance as down.
+      enabled: false
   server:
     address: 127.0.0.1
     port: 8081
@@ -18,12 +27,15 @@ management:
 
 sse:
   instance: local
+  # "memory" keeps events in this process, "redis" shares them between instances.
+  store: memory
   retry: 3s
   heartbeat: 15s
   # Power of two, see SseProperties.
   mailbox-capacity: 256
   activity-retention: 500
-  # A delivered order keeps its stream for an hour, so this also limits the orders per hour.
+  # Memory store only. A delivered order keeps its stream for an hour, so this also limits the
+  # orders per hour.
   max-order-streams: 10000
   order-step: 2500ms
   # Zero ignores ?slow=true. The demo profile turns it on.

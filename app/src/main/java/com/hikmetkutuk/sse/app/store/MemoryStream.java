@@ -3,7 +3,6 @@ package com.hikmetkutuk.sse.app.store;
 import com.hikmetkutuk.sse.app.event.EventId;
 import com.hikmetkutuk.sse.app.event.ResetReason;
 import java.time.Clock;
-import java.time.Duration;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.List;
@@ -11,12 +10,6 @@ import java.util.Optional;
 
 /** One in-memory stream: a ring buffer of the newest events plus its live mailboxes. */
 final class MemoryStream {
-
-  /** An order whose instance stopped is never delivered, so its stream needs a limit as well. */
-  private static final Duration UNFINISHED_LIFETIME = Duration.ofHours(24);
-
-  /** Time for clients to fetch the end of a finished stream. */
-  private static final Duration FINISHED_LIFETIME = Duration.ofHours(1);
 
   private final int retention;
   private final Clock clock;
@@ -27,7 +20,12 @@ final class MemoryStream {
   MemoryStream(int retention, int mailboxCapacity, Clock clock) {
     this.retention = retention;
     this.clock = clock;
-    this.mailboxes = new MailboxGroup(mailboxCapacity);
+    this.mailboxes =
+        new MailboxGroup(
+            mailboxCapacity,
+            () -> {
+              // Nothing to release: the events stay until the stream expires.
+            });
   }
 
   /** Stores and delivers under one lock, so every mailbox sees events in id order. */
@@ -69,7 +67,7 @@ final class MemoryStream {
       return false;
     }
     var start = newest.last() ? newest : events.getFirst();
-    var lifetime = newest.last() ? FINISHED_LIFETIME : UNFINISHED_LIFETIME;
+    var lifetime = newest.last() ? FiniteStreamLifetime.FINISHED : FiniteStreamLifetime.UNFINISHED;
     return clock.millis() - start.id().millis() >= lifetime.toMillis();
   }
 

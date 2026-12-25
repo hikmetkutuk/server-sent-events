@@ -2,11 +2,14 @@ package com.hikmetkutuk.sse.app.order;
 
 import com.hikmetkutuk.sse.app.SseProperties;
 import com.hikmetkutuk.sse.app.event.OrderStatus;
+import com.hikmetkutuk.sse.app.event.PublishedEvent;
 import com.hikmetkutuk.sse.app.event.PublishedEvent.OrderCreated;
 import com.hikmetkutuk.sse.app.event.PublishedEvent.OrderStatusChanged;
 import com.hikmetkutuk.sse.app.store.EventStore;
+import com.hikmetkutuk.sse.app.store.StoreUnavailableException;
 import com.hikmetkutuk.sse.app.store.StreamKey;
 import java.time.Clock;
+import java.time.Duration;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.UUID;
@@ -18,6 +21,7 @@ import org.springframework.stereotype.Service;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.publisher.Sinks;
+import reactor.util.retry.Retry;
 
 /**
  * Places orders and moves them to {@code DELIVERED} step by step. The progress lives in this
@@ -27,6 +31,12 @@ import reactor.core.publisher.Sinks;
 public class OrderService implements DisposableBean {
 
   private static final Logger LOG = LoggerFactory.getLogger(OrderService.class);
+
+  /** Together with the delays, an order survives an outage of a few minutes. */
+  private static final int MAX_RETRIES = 30;
+
+  private static final Duration MIN_RETRY_DELAY = Duration.ofMillis(500);
+  private static final Duration MAX_RETRY_DELAY = Duration.ofSeconds(10);
 
   private final EventStore store;
   private final RecentOrders recentOrders;
@@ -43,7 +53,8 @@ public class OrderService implements DisposableBean {
 
   /**
    * The stream of the order comes first, so that it exists for clients that react to {@code
-   * order-created}.
+   * order-created}. Once it exists, the order is placed: announcing it is part of the progress,
+   * which is retried, so an outage in between cannot leave a listed order behind that never moves.
    */
   Mono<Order> place(String item, int quantity) {
     return Mono.defer(() -> {
@@ -57,9 +68,10 @@ public class OrderService implements DisposableBean {
               properties.instance());
       return store
           .append(StreamKey.order(order.orderId()), statusChanged(order))
-          .then(Mono.fromRunnable(() -> recentOrders.add(order)))
-          .then(store.append(StreamKey.ACTIVITY, created(order)))
-          .doOnSuccess(_ -> startProgress(order))
+          .doOnSuccess(_ -> {
+            recentOrders.add(order);
+            startProgress(order);
+          })
           .thenReturn(order);
     });
   }
@@ -83,9 +95,12 @@ public class OrderService implements DisposableBean {
   }
 
   private void startProgress(Order order) {
-    Flux.fromIterable(EnumSet.complementOf(EnumSet.of(OrderStatus.CREATED)))
-        .delayElements(properties.orderStep())
-        .concatMap(status -> advance(order.withStatus(status)))
+    var steps =
+        Flux.fromIterable(EnumSet.complementOf(EnumSet.of(OrderStatus.CREATED)))
+            .delayElements(properties.orderStep())
+            .concatMap(status -> advance(order.withStatus(status)));
+    publish(StreamKey.ACTIVITY, created(order))
+        .thenMany(steps)
         .takeUntilOther(stopped.asMono())
         .doOnError(error -> LOG.error("Order {} stopped progressing", order.orderId(), error))
         .onErrorComplete()
@@ -100,11 +115,23 @@ public class OrderService implements DisposableBean {
     return Mono.defer(() -> {
       recentOrders.updateStatus(order.orderId(), order.status());
       var event = statusChanged(order);
-      return store
-          .append(StreamKey.order(order.orderId()), event)
-          .then(store.append(StreamKey.ACTIVITY, event))
-          .then();
+      return publish(StreamKey.order(order.orderId()), event)
+          .then(publish(StreamKey.ACTIVITY, event));
     });
+  }
+
+  /**
+   * Waits for a store that is unavailable. An append that timed out may be stored twice this way.
+   * That is accepted: events carry the whole status, so a repeated one changes nothing for clients.
+   */
+  private Mono<Void> publish(StreamKey stream, PublishedEvent event) {
+    return store
+        .append(stream, event)
+        .retryWhen(
+            Retry.backoff(MAX_RETRIES, MIN_RETRY_DELAY)
+                .maxBackoff(MAX_RETRY_DELAY)
+                .filter(StoreUnavailableException.class::isInstance))
+        .then();
   }
 
   private static OrderCreated created(Order order) {

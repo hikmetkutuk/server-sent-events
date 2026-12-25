@@ -8,6 +8,8 @@ import reactor.core.publisher.Mono;
 /**
  * Ordered events per stream, with bounded history and live delivery. Only {@link #append} creates a
  * finite stream: reading takes ids from clients, so it must not leave anything behind.
+ *
+ * <p>Every method fails with {@link StoreUnavailableException} while the store cannot be reached.
  */
 public interface EventStore {
 
