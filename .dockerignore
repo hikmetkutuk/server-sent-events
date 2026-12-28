@@ -1,0 +1,15 @@
+# Allowlist: only what the image build needs reaches the Docker daemon.
+*
+!app
+!client
+!gradle
+!web
+!build.gradle.kts
+!gradlew
+!settings.gradle.kts
+**/.DS_Store
+**/.env*
+**/.gradle
+**/build
+**/dist
+**/node_modules

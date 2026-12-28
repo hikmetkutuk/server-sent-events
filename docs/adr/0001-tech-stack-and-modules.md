@@ -5,7 +5,7 @@ Kabul edildi (2026-12-17). 2026-12-22'de `reset` ölçütü değişti ve sürüm
 2026-12-24'te akış testlerinin istemcisi değişti, `memory` moduna sipariş akışı sınırı eklendi ve duyuru ucunun açık kalması yazıldı.
 2026-12-25'te Redis deposu yazıldı; `last` alanı, sipariş yazma betiği ve komut zaman aşımları eklendi.
 Aynı gün Redis kesintisinde dönen yanıt ve siparişin yeniden denemesi yazıldı.
-2026-12-28'de sipariş listesi ve sayaçlar Redis'e taşındı.
+2026-12-28'de sipariş listesi ve sayaçlar Redis'e taşındı. Aynı gün imaj, compose ve Nginx kararları eklendi.
 
 ## Bağlam
 `server-sent-events`, Spring WebFlux ile Server-Sent Events'i (SSE) uçtan uca gösteren bir rehber projesidir.
@@ -52,6 +52,8 @@ server-sent-events/
 ├─ client/   düz main: WebClient ile SSE tüketen komut satırı istemcisi
 ├─ web/      Vite + TypeScript arayüz; derlenince app'in static/ klasörüne girer
 ├─ docker/   nginx.conf
+├─ scripts/  demo.sh
+├─ Dockerfile
 └─ compose.yaml
 ```
 
@@ -130,6 +132,22 @@ graph TD
   her olay siparişin bütün durumunu taşır, aynı durumun ikinci kez gelmesi istemcide bir şey değiştirmez.
 - İmaj compose'da ve Testcontainers'ta sabittir: `redis:8.12.2-alpine`. BSD lisanslı Valkey aynı komutları
   destekler, README'de not olarak geçer.
+
+### İmaj, compose ve Nginx
+- İmaj iki aşamalıdır. Derleme `eclipse-temurin:25.0.5.1_2-jdk-noble`, çalışma `25.0.5.1_2-jre-alpine` üzerindedir.
+  Gradle'ın indirdiği resmî Node glibc ister, bu yüzden derleme aşaması Alpine değildir. Node 26 ayrıca `libatomic1`
+  ister.
+- Uygulama root olmayan kullanıcıyla ve salt okunur dosya sistemiyle çalışır. `stop_grace_period` 35 sn'dir, çünkü
+  Spring Boot düzgün kapanışa 30 sn tanır.
+- Dışarıya yalnızca Nginx açılır, o da `127.0.0.1` üzerinde. Port `HTTP_PORT` ile değişir. `SSE_STORE=memory` iki
+  instance'ın olay paylaşmadığı durumu gösterir.
+- Instance `?instance=app1|app2` ile seçilir, çünkü `EventSource` başlık gönderemez. Diğer instance yedektir. Seçilen
+  durmuşsa istemci `502` yerine diğerine bağlanır ve hangisine bağlandığını `connected` olayından öğrenir.
+- Yeniden başlayan container başka bir IP alabilir. Nginx adları bu yüzden Docker'ın DNS'inden 5 sn'de bir yeniden
+  çözer (`resolve`).
+- Durdurulan container bağlantıyı reddetmez, adresi yanıt vermez. Bağlantı zaman aşımı bu nedenle 250 ms'dir. 1 sn iken
+  6 durdurmanın 1'inde bir istek `504` aldı, 250 ms ile 12 durdurmada 600 isteğin hepsi `200` döndü. Kalan küçük
+  olasılık için istemci `504`'te de yeniden bağlanmalıdır.
 
 ### Ön yüz
 - Vite + TypeScript, framework yok. Düz DOM ve ES modülleri kullanılır, okur `EventSource` kodunu soyutlama
