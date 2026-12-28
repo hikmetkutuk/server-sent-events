@@ -16,7 +16,8 @@ import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.DisposableBean;
+import org.springframework.context.event.ContextClosedEvent;
+import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
@@ -28,7 +29,7 @@ import reactor.util.retry.Retry;
  * process: when the instance stops, its open orders stay where they are.
  */
 @Service
-public class OrderService implements DisposableBean {
+public class OrderService {
 
   private static final Logger LOG = LoggerFactory.getLogger(OrderService.class);
 
@@ -53,8 +54,9 @@ public class OrderService implements DisposableBean {
 
   /**
    * The stream of the order comes first, so that it exists for clients that react to {@code
-   * order-created}. Once it exists, the order is placed: announcing it is part of the progress,
-   * which is retried, so an outage in between cannot leave a listed order behind that never moves.
+   * order-created}. Once it exists, the order is placed: listing and announcing it are part of the
+   * progress, which is retried, so an outage in between cannot leave a listed order behind that
+   * never moves.
    */
   Mono<Order> place(String item, int quantity) {
     return Mono.defer(() -> {
@@ -68,10 +70,7 @@ public class OrderService implements DisposableBean {
               properties.instance());
       return store
           .append(StreamKey.order(order.orderId()), statusChanged(order))
-          .doOnSuccess(_ -> {
-            recentOrders.add(order);
-            startProgress(order);
-          })
+          .then(Mono.defer(() -> startProgress(order)))
           .thenReturn(order);
     });
   }
@@ -85,26 +84,40 @@ public class OrderService implements DisposableBean {
     });
   }
 
-  List<Order> recent() {
+  Mono<List<Order>> recent() {
     return recentOrders.newestFirst();
   }
 
-  @Override
-  public void destroy() {
+  /**
+   * Comes before the Redis connection factory stops. Destroying this bean would be too late: orders
+   * that move in between would fail and be logged as errors.
+   */
+  @EventListener(ContextClosedEvent.class)
+  void stopProgress() {
     stopped.tryEmitEmpty();
   }
 
-  private void startProgress(Order order) {
+  /**
+   * Runs on its own, also when the client that placed the order is gone. Completes after the first
+   * attempt to list the order, so that the client normally finds it in the list.
+   */
+  private Mono<Void> startProgress(Order order) {
+    var listingAttempted = Sinks.<Void>empty();
+    var listing = recentOrders.add(order).doOnTerminate(listingAttempted::tryEmitEmpty);
     var steps =
         Flux.fromIterable(EnumSet.complementOf(EnumSet.of(OrderStatus.CREATED)))
             .delayElements(properties.orderStep())
             .concatMap(status -> advance(order.withStatus(status)));
-    publish(StreamKey.ACTIVITY, created(order))
+    retryWhileUnavailable(listing)
+        .then(publish(StreamKey.ACTIVITY, created(order)))
         .thenMany(steps)
         .takeUntilOther(stopped.asMono())
         .doOnError(error -> LOG.error("Order {} stopped progressing", order.orderId(), error))
         .onErrorComplete()
+        // An instance that is stopping may never attempt it.
+        .doFinally(_ -> listingAttempted.tryEmitEmpty())
         .subscribe();
+    return listingAttempted.asMono();
   }
 
   /**
@@ -113,25 +126,26 @@ public class OrderService implements DisposableBean {
    */
   private Mono<Void> advance(Order order) {
     return Mono.defer(() -> {
-      recentOrders.updateStatus(order.orderId(), order.status());
       var event = statusChanged(order);
-      return publish(StreamKey.order(order.orderId()), event)
+      return retryWhileUnavailable(recentOrders.updateStatus(order.orderId(), order.status()))
+          .then(publish(StreamKey.order(order.orderId()), event))
           .then(publish(StreamKey.ACTIVITY, event));
     });
   }
 
   /**
-   * Waits for a store that is unavailable. An append that timed out may be stored twice this way.
-   * That is accepted: events carry the whole status, so a repeated one changes nothing for clients.
+   * An append that timed out may be stored twice by the retry. That is accepted: events carry the
+   * whole status, so a repeated one changes nothing for clients.
    */
   private Mono<Void> publish(StreamKey stream, PublishedEvent event) {
-    return store
-        .append(stream, event)
-        .retryWhen(
-            Retry.backoff(MAX_RETRIES, MIN_RETRY_DELAY)
-                .maxBackoff(MAX_RETRY_DELAY)
-                .filter(StoreUnavailableException.class::isInstance))
-        .then();
+    return retryWhileUnavailable(store.append(stream, event)).then();
+  }
+
+  private static <T> Mono<T> retryWhileUnavailable(Mono<T> action) {
+    return action.retryWhen(
+        Retry.backoff(MAX_RETRIES, MIN_RETRY_DELAY)
+            .maxBackoff(MAX_RETRY_DELAY)
+            .filter(StoreUnavailableException.class::isInstance));
   }
 
   private static OrderCreated created(Order order) {

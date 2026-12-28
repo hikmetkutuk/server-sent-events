@@ -8,6 +8,7 @@ import com.hikmetkutuk.sse.app.event.EventSerializer;
 import com.hikmetkutuk.sse.app.event.OrderStatus;
 import com.hikmetkutuk.sse.app.event.PublishedEvent.OrderStatusChanged;
 import com.hikmetkutuk.sse.app.event.SseEvent.Metrics;
+import com.hikmetkutuk.sse.app.metrics.LocalMetricsBoard;
 import com.hikmetkutuk.sse.app.metrics.StreamMetrics;
 import com.hikmetkutuk.sse.app.store.EventStore;
 import com.hikmetkutuk.sse.app.store.MemoryEventStore;
@@ -42,7 +43,8 @@ class FiniteStreamTest {
   private final StreamMetrics metrics = new StreamMetrics(new SimpleMeterRegistry(), properties);
   private final ConnectionRegistry connections = new ConnectionRegistry(properties, metrics);
   private final EventStreamService streams =
-      new EventStreamService(store, serializer, connections, metrics, properties);
+      new EventStreamService(
+          store, serializer, connections, metrics, new LocalMetricsBoard(metrics), properties);
 
   private String append(OrderStatus status) {
     var event = new OrderStatusChanged(ORDER_ID, status, Instant.EPOCH, "app1");

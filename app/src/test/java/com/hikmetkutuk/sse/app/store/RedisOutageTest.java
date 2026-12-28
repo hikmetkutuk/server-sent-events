@@ -32,6 +32,7 @@ class RedisOutageTest {
 
   private static final int REDIS_PORT = 6379;
   private static final String ACTIVITY_PATH = "/api/stream/activity";
+  private static final String ORDERS_PATH = "/api/orders";
   private static final String PING = ": ping";
   private static final String PING_WITHOUT_SPACE = ":ping";
 
@@ -53,14 +54,20 @@ class RedisOutageTest {
     http.shutdownNow();
   }
 
+  private URI uri(String path) {
+    return URI.create("http://localhost:" + port + path);
+  }
+
   private HttpRequest get(String path) {
-    return HttpRequest.newBuilder(URI.create("http://localhost:" + port + path))
-        .header("Accept", "text/event-stream")
-        .build();
+    return HttpRequest.newBuilder(uri(path)).header("Accept", "text/event-stream").build();
+  }
+
+  private HttpRequest getOrders() {
+    return HttpRequest.newBuilder(uri(ORDERS_PATH)).build();
   }
 
   private HttpRequest post(String path, String json) {
-    return HttpRequest.newBuilder(URI.create("http://localhost:" + port + path))
+    return HttpRequest.newBuilder(uri(path))
         .header("Content-Type", "application/json")
         .POST(HttpRequest.BodyPublishers.ofString(json))
         .build();
@@ -78,9 +85,20 @@ class RedisOutageTest {
     assertThat(line).as("the stream is still open").isNotNull();
   }
 
+  /** It needs nothing from Redis to show the counters of its own instance. */
+  private void assertDashboardStillWorks() throws IOException, InterruptedException {
+    var dashboard =
+        http.send(get("/api/stream/dashboard"), HttpResponse.BodyHandlers.ofInputStream());
+    assertThat(dashboard.statusCode()).isEqualTo(200);
+    try (var lines =
+        new BufferedReader(new InputStreamReader(dashboard.body(), StandardCharsets.UTF_8))) {
+      assertThat(lines.lines().anyMatch("event:metrics"::equals)).isTrue();
+    }
+  }
+
   @Test
   void newRequestsGet503WhileOpenStreamsStayOpen() throws Exception {
-    var order = post("/api/orders", "{\"item\":\"Desk lamp\",\"quantity\":1}");
+    var order = post(ORDERS_PATH, "{\"item\":\"Desk lamp\",\"quantity\":1}");
     var announcement = post("/api/announcements", "{\"text\":\"hello\"}");
     var orderEvents = send(order).headers().firstValue("Location").orElseThrow();
     var open = http.send(get(ACTIVITY_PATH), HttpResponse.BodyHandlers.ofInputStream());
@@ -94,6 +112,7 @@ class RedisOutageTest {
           List.of(
               announcement,
               order,
+              getOrders(),
               get(ACTIVITY_PATH),
               get(ACTIVITY_PATH + "?lastEventId=1-0"),
               get(ACTIVITY_PATH + "?lastEventId=malformed"),
@@ -110,6 +129,7 @@ class RedisOutageTest {
       for (int i = 0; i < 20; i++) {
         awaitPing(lines);
       }
+      assertDashboardStillWorks();
     }
   }
 }

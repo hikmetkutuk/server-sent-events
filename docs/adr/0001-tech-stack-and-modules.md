@@ -5,6 +5,7 @@ Kabul edildi (2026-12-17). 2026-12-22'de `reset` ölçütü değişti ve sürüm
 2026-12-24'te akış testlerinin istemcisi değişti, `memory` moduna sipariş akışı sınırı eklendi ve duyuru ucunun açık kalması yazıldı.
 2026-12-25'te Redis deposu yazıldı; `last` alanı, sipariş yazma betiği ve komut zaman aşımları eklendi.
 Aynı gün Redis kesintisinde dönen yanıt ve siparişin yeniden denemesi yazıldı.
+2026-12-28'de sipariş listesi ve sayaçlar Redis'e taşındı.
 
 ## Bağlam
 `server-sent-events`, Spring WebFlux ile Server-Sent Events'i (SSE) uçtan uca gösteren bir rehber projesidir.
@@ -83,6 +84,18 @@ graph TD
 - Sipariş olayı kısa bir Lua betiğiyle yazılır. Betik `XADD` ile `EXPIRE`'ı birlikte çalıştırır. İki ayrı komutun
   arasında oluşan hata, ömrü olmayan bir akış bırakabilirdi. Ömür ilk olaydan başlayarak 24 saattir, `DELIVERED`
   gelince 1 saate iner.
+- Son 20 siparişin kimliği `sse:orders:recent` sorted set'inde, özeti `sse:order:{orderId}:summary` hash'inde durur.
+  Özet, sipariş akışıyla aynı ömrü taşır. Süresi dolan sipariş listede görünmez. Sırayı Redis'in saati belirler,
+  çünkü instance saatleri farklı olabilir.
+- Her instance sayaçlarını 2 sn'de bir `sse:metrics:{instance}` anahtarına 6 sn ömürle yazar ve diğerlerininkini
+  okur. Dashboard bağlantıları bu sonucu paylaşır, Redis yükü onların sayısıyla büyümez. Diğer instance'ın
+  sayaçları bu yüzden birkaç saniye geriden gelebilir. Duran instance yaklaşık 10 sn içinde dashboard'dan düşer.
+- Aynı Redis'e bağlı her instance'a ayrı bir `sse.instance` adı verilmelidir (ör. `SSE_INSTANCE=app1` ve `app2`).
+  Varsayılan ad `local`'dir. Aynı adı taşıyan instance'lar birbirinin sayaç anahtarını ezer ve her dashboard yalnızca
+  kendi instance'ını gösterir. Uygulama bu durumu fark etmez, log'a uyarı da yazmaz.
+- Instance'lar `SCAN` ile bulunur. `SCAN` sipariş anahtarları dahil bütün anahtarları gezer, yani maliyeti anahtar
+  sayısıyla artar. Çok siparişli bir kurulumda instance adları ayrı bir anahtarda tutulmalıdır.
+- `memory` modunda liste ve sayaçlar yalnızca o instance'ı gösterir.
 - Her instance her akış için tek bir canlı okuyucu (`XREAD BLOCK`) çalıştırır ve olayları yerel `Sinks.Many` ile
   abonelerine dağıtır. Sipariş okuyucusu yalnızca o instance'ta o siparişe abone varken açıktır (`refCount`).
   Redis bağlantı sayısı abone sayısıyla değil, instance ve izlenen akış sayısıyla büyür.
@@ -107,11 +120,12 @@ graph TD
   `503` ve `Retry-After` alır. Süresi dolan akışlar yeni sipariş gelirken, en sık dakikada bir silinir. Sınır bütün
   istemciler için ortaktır. İstemci başına istek sınırı henüz yok. `redis` modunda sipariş akışı
   sayısı sınırlanmaz, akışlar yalnızca ömürleri dolunca silinir.
-- Redis erişilemezse yayın uçları ve yeni SSE bağlantıları `503`, `ProblemDetail` ve `Retry-After: 5` alır. Açık
-  akışlar kopmaz. Redis'in reddettiği bir komut (ör. yanlış anahtar tipi) kesinti sayılmaz ve `500` döner.
+- Redis erişilemezse yayın uçları, sipariş listesi ve olay akışlarına yeni bağlantılar `503`, `ProblemDetail` ve
+  `Retry-After: 5` alır. Açık akışlar kopmaz. Dashboard yeni bağlantı kabul eder, ama yalnızca kendi instance'ının
+  sayaçlarını gösterir. Redis'in reddettiği bir komut (ör. yanlış anahtar tipi) kesinti sayılmaz ve `500` döner.
 - Sipariş, kendi akışına ilk olay yazılınca verilmiş sayılır. Bu yazım başarısız olursa istemci `503` alır ve sipariş
-  listeye girmez. `order-created` duyurusu ve sonraki adımlar depo erişilemezse artan beklemeyle (0,5 sn'den 10 sn'ye)
-  en çok 30 kez yeniden denenir. Birkaç dakikadan uzun kesintide sipariş olduğu yerde kalır ve hata loglanır.
+  listeye girmez. Listeye ekleme, `order-created` duyurusu ve sonraki adımlar depo erişilemezse artan
+  beklemeyle (0,5 sn'den 10 sn'ye) en çok 30 kez yeniden denenir. Birkaç dakikadan uzun kesintide sipariş olduğu yerde kalır ve hata loglanır.
 - Zaman aşımına uğrayan `XADD` yazılmış olabilir, bu yüzden yeniden deneme bir olayı ikileyebilir. Bu kabul edildi:
   her olay siparişin bütün durumunu taşır, aynı durumun ikinci kez gelmesi istemcide bir şey değiştirmez.
 - İmaj compose'da ve Testcontainers'ta sabittir: `redis:8.12.2-alpine`. BSD lisanslı Valkey aynı komutları

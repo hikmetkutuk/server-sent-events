@@ -7,7 +7,9 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 /**
  * Settings under {@code sse}. A missing or invalid value fails the startup.
  *
- * @param instance name of this instance, shown to clients in {@code connected}
+ * @param instance name of this instance, shown to clients in {@code connected}. Instances that
+ *     share a Redis need different names: it is part of a Redis key, and instances with the same
+ *     name silently miss each other on the dashboard
  * @param retry reconnect delay suggested to clients
  * @param heartbeat interval of the {@code : ping} comment
  * @param mailboxCapacity live events buffered per connection before a slow client is cut

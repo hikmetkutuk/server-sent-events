@@ -5,6 +5,7 @@ import com.hikmetkutuk.sse.app.event.EventId;
 import com.hikmetkutuk.sse.app.event.EventSerializer;
 import com.hikmetkutuk.sse.app.event.ResetReason;
 import com.hikmetkutuk.sse.app.event.SseEvent;
+import com.hikmetkutuk.sse.app.metrics.MetricsBoard;
 import com.hikmetkutuk.sse.app.metrics.StreamMetrics;
 import com.hikmetkutuk.sse.app.store.EventStore;
 import com.hikmetkutuk.sse.app.store.Mailbox;
@@ -34,6 +35,7 @@ public class EventStreamService {
   private final EventSerializer serializer;
   private final ConnectionRegistry connections;
   private final StreamMetrics metrics;
+  private final MetricsBoard board;
   private final SseProperties properties;
 
   public EventStreamService(
@@ -41,11 +43,13 @@ public class EventStreamService {
       EventSerializer serializer,
       ConnectionRegistry connections,
       StreamMetrics metrics,
+      MetricsBoard board,
       SseProperties properties) {
     this.store = store;
     this.serializer = serializer;
     this.connections = connections;
     this.metrics = metrics;
+    this.board = board;
     this.properties = properties;
   }
 
@@ -59,14 +63,15 @@ public class EventStreamService {
     return connect(connection -> events(stream, lastEventId, connection));
   }
 
-  /** {@code connected}, then a snapshot of the counters at every interval, starting at once. */
+  /** {@code connected}, then the counters of each instance at every interval, starting at once. */
   public Flux<ServerSentEvent<String>> openDashboard() {
     return connect(connection -> {
-      // Only the tick waits for a client without demand, so the snapshot is always fresh.
+      // At most one round waits for a client without demand. The next one is fresh again.
       var snapshots =
           Flux.interval(Duration.ZERO, METRICS_INTERVAL)
               .onBackpressureLatest()
-              .map(_ -> sse(metrics.snapshot()).build());
+              .concatMapIterable(_ -> board.current(), 1)
+              .map(counters -> sse(counters).build());
       return Flux.just(connected(DASHBOARD, connection, 0).build()).concatWith(snapshots);
     });
   }

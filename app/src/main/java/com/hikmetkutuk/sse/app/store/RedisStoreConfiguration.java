@@ -13,7 +13,9 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.data.redis.connection.ReactiveRedisConnectionFactory;
 import org.springframework.data.redis.core.ReactiveStringRedisTemplate;
 
-/** The Redis event store. Only this configuration makes the application connect to Redis. */
+/**
+ * The Redis event store. The application only connects to Redis when {@code sse.store} selects it.
+ */
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnProperty(name = "sse.store", havingValue = "redis")
 class RedisStoreConfiguration {

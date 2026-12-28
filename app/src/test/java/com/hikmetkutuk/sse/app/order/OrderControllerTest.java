@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.hikmetkutuk.sse.app.SseProperties;
 import com.hikmetkutuk.sse.app.event.EventSerializer;
+import com.hikmetkutuk.sse.app.metrics.LocalMetricsBoard;
 import com.hikmetkutuk.sse.app.metrics.StreamMetrics;
 import com.hikmetkutuk.sse.app.store.MemoryEventStore;
 import com.hikmetkutuk.sse.app.stream.ConnectionRegistry;
@@ -30,13 +31,14 @@ import org.springframework.test.web.reactive.server.WebTestClient;
 @WebFluxTest(controllers = OrderController.class, properties = "sse.max-order-streams=1")
 @Import({
   OrderService.class,
-  RecentOrders.class,
+  MemoryRecentOrders.class,
   MemoryEventStore.class,
   EventSerializer.class,
   EventStreamService.class,
   ConnectionRegistry.class,
   SseExchange.class,
-  StreamMetrics.class
+  StreamMetrics.class,
+  LocalMetricsBoard.class
 })
 class OrderControllerTest {
 

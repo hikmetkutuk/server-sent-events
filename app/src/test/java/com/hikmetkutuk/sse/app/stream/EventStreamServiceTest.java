@@ -9,6 +9,8 @@ import com.hikmetkutuk.sse.app.event.EventSerializer;
 import com.hikmetkutuk.sse.app.event.PublishedEvent;
 import com.hikmetkutuk.sse.app.event.PublishedEvent.Announcement;
 import com.hikmetkutuk.sse.app.event.SseEvent.Metrics;
+import com.hikmetkutuk.sse.app.metrics.LocalMetricsBoard;
+import com.hikmetkutuk.sse.app.metrics.MetricsBoard;
 import com.hikmetkutuk.sse.app.metrics.StreamMetrics;
 import com.hikmetkutuk.sse.app.store.EventStore;
 import com.hikmetkutuk.sse.app.store.Mailbox;
@@ -47,6 +49,14 @@ class EventStreamServiceTest {
   private final StreamMetrics metrics = new StreamMetrics(new SimpleMeterRegistry(), properties);
   private final ConnectionRegistry connections = new ConnectionRegistry(properties, metrics);
 
+  private EventStreamService newService(EventStore eventStore) {
+    return newService(eventStore, new LocalMetricsBoard(metrics));
+  }
+
+  private EventStreamService newService(EventStore eventStore, MetricsBoard board) {
+    return new EventStreamService(eventStore, serializer, connections, metrics, board, properties);
+  }
+
   private String append(String text) {
     var stored = store.append(StreamKey.ACTIVITY, new Announcement(text)).block(TIMEOUT);
     return Objects.requireNonNull(stored).id().toString();
@@ -63,7 +73,7 @@ class EventStreamServiceTest {
       @Nullable String lastEventId,
       int replayed,
       Consumer<ServerSentEvent<String>> connectedCheck) {
-    var streams = new EventStreamService(eventStore, serializer, connections, metrics, properties);
+    var streams = newService(eventStore);
     return StepVerifier.create(streams.open(StreamKey.ACTIVITY, lastEventId))
         .assertNext(event -> {
           assertThat(event.event()).isEqualTo(EventNames.CONNECTED);
@@ -239,7 +249,7 @@ class EventStreamServiceTest {
     var seen = append("seen");
     append("missed 1");
     append("missed 2");
-    var streams = new EventStreamService(store, serializer, connections, metrics, properties);
+    var streams = newService(store);
 
     StepVerifier.create(streams.open(StreamKey.ACTIVITY, seen), 1)
         .expectNextCount(1)
@@ -275,7 +285,7 @@ class EventStreamServiceTest {
 
   @Test
   void dashboardStartsWithASnapshotAndRepeatsIt() {
-    var streams = new EventStreamService(store, serializer, connections, metrics, properties);
+    var streams = newService(store);
     var almost = EventStreamService.METRICS_INTERVAL.minusMillis(1);
 
     StepVerifier.withVirtualTime(streams::openDashboard)
@@ -294,6 +304,18 @@ class EventStreamServiceTest {
     assertThat(connections.size()).isZero();
   }
 
+  @Test
+  void dashboardSendsTheCountersOfEachInstance() {
+    var other = new Metrics("app2", 7, 0, 0, 0);
+    var streams = newService(store, () -> List.of(metrics.snapshot(), other));
+
+    StepVerifier.create(streams.openDashboard().skip(1).take(2))
+        .assertNext(event -> assertMetrics(event, 0))
+        .assertNext(event -> assertThat(event.data()).isEqualTo(serializer.serialize(other)))
+        .expectComplete()
+        .verify(TIMEOUT);
+  }
+
   private static void assertMetrics(ServerSentEvent<String> event, int sent) {
     assertThat(event.event()).isEqualTo(EventNames.METRICS);
     assertThat(event.id()).isNull();
@@ -307,7 +329,7 @@ class EventStreamServiceTest {
   /** The delay sits behind the mailbox, so the cut must not wait for it either. */
   @Test
   void slowedDownClientIsCutAtOnce() {
-    var streams = new EventStreamService(store, serializer, connections, metrics, properties);
+    var streams = newService(store);
     var slow = SseExchange.slowDown(streams.open(StreamKey.ACTIVITY, null), Duration.ofMillis(200));
 
     StepVerifier.create(slow)

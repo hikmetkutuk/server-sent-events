@@ -48,7 +48,7 @@ class OrderController {
   }
 
   @GetMapping
-  List<Order> recent() {
+  Mono<List<Order>> recent() {
     return orders.recent();
   }
 

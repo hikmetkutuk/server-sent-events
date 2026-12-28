@@ -24,11 +24,15 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.UUID;
 import java.util.function.Predicate;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.context.SmartLifecycle;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import reactor.core.publisher.Mono;
+import reactor.core.publisher.Sinks;
 import reactor.test.scheduler.VirtualTimeScheduler;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -47,8 +51,8 @@ class OrderServiceTest {
       new UnreliableStore(
           new MemoryEventStore(
               properties, new EventSerializer(JsonMapper.builder().build()), clock));
-  private final OrderService orders =
-      new OrderService(store, new RecentOrders(), properties, clock);
+  private final UnreliableRecentOrders recentOrders = new UnreliableRecentOrders();
+  private final OrderService orders = new OrderService(store, recentOrders, properties, clock);
 
   private final VirtualTimeScheduler time = VirtualTimeScheduler.create();
 
@@ -64,6 +68,10 @@ class OrderServiceTest {
 
   private Order place() {
     return Objects.requireNonNull(orders.place(ITEM, 2).block(TIMEOUT));
+  }
+
+  private List<Order> listed() {
+    return Objects.requireNonNull(orders.recent().block(TIMEOUT));
   }
 
   private List<StoredEvent> history(StreamKey stream) {
@@ -87,7 +95,7 @@ class OrderServiceTest {
   }
 
   private OrderStatus listedStatus() {
-    return orders.recent().getFirst().status();
+    return listed().getFirst().status();
   }
 
   @Test
@@ -96,7 +104,7 @@ class OrderServiceTest {
 
     assertThat(order)
         .isEqualTo(new Order(order.orderId(), ITEM, 2, OrderStatus.CREATED, NOW, "app1"));
-    assertThat(orders.recent()).containsExactly(order);
+    assertThat(listed()).containsExactly(order);
     assertThat(history(StreamKey.order(order.orderId())))
         .singleElement()
         .satisfies(event -> {
@@ -153,7 +161,7 @@ class OrderServiceTest {
     for (int i = 0; i < 200; i++) {
       orders.placeSample().block(TIMEOUT);
 
-      var placed = orders.recent().getFirst();
+      var placed = listed().getFirst();
       var request = new OrderRequest(placed.item(), placed.quantity());
       assertThat(request.validItem()).isEqualTo(placed.item());
       assertThat(request.validQuantity()).isEqualTo(placed.quantity());
@@ -165,10 +173,24 @@ class OrderServiceTest {
     place();
     time.advanceTimeBy(STEP);
 
-    orders.destroy();
+    orders.stopProgress();
     time.advanceTimeBy(STEP.multipliedBy(OrderStatus.values().length));
 
     assertThat(listedStatus()).isEqualTo(OrderStatus.CONFIRMED);
+  }
+
+  /** The Redis connection factory is a lifecycle bean too. A step after its stop would fail. */
+  @Test
+  void progressEndsBeforeLifecycleBeansStop() {
+    place();
+    var context = new AnnotationConfigApplicationContext();
+    context.registerBean(OrderService.class, () -> orders);
+    context.registerBean(StepWhileStopping.class, () -> new StepWhileStopping(time));
+    context.refresh();
+
+    context.close();
+
+    assertThat(listedStatus()).isEqualTo(OrderStatus.CREATED);
   }
 
   @Test
@@ -200,7 +222,7 @@ class OrderServiceTest {
 
     var order = place();
 
-    assertThat(orders.recent()).containsExactly(order);
+    assertThat(listed()).containsExactly(order);
     finishOrder();
     assertCompleteHistory(order);
   }
@@ -212,9 +234,56 @@ class OrderServiceTest {
 
     assertThatThrownBy(() -> placing.block(TIMEOUT)).isInstanceOf(StoreUnavailableException.class);
 
-    assertThat(orders.recent()).isEmpty();
+    assertThat(listed()).isEmpty();
     finishOrder();
     assertThat(history(StreamKey.ACTIVITY)).isEmpty();
+  }
+
+  /** The client normally finds its order when it loads the list right after the answer. */
+  @Test
+  void answerWaitsForTheFirstAttemptToListTheOrder() {
+    var listReady = Sinks.<Void>empty();
+    recentOrders.delayAddsUntil(listReady.asMono());
+    var answers = new ArrayList<Order>();
+
+    orders.place(ITEM, 2).subscribe(answers::add);
+    assertThat(answers).isEmpty();
+
+    listReady.tryEmitEmpty();
+    assertThat(answers).hasSize(1).isEqualTo(listed());
+  }
+
+  /** Announced only once it is listed, so that clients that react to the event find it. */
+  @Test
+  void orderIsPlacedAlthoughItCannotBeListedYet() {
+    recentOrders.failNextChanges();
+
+    var order = place();
+
+    assertThat(listed()).isEmpty();
+    assertThat(history(StreamKey.ACTIVITY)).isEmpty();
+    finishOrder();
+    assertThat(listedStatus()).isEqualTo(OrderStatus.DELIVERED);
+    assertCompleteHistory(order);
+  }
+
+  @Test
+  void shortOutageOfTheListDoesNotStopTheOrder() {
+    var order = place();
+    recentOrders.failNextChanges();
+
+    finishOrder();
+
+    assertThat(listedStatus()).isEqualTo(OrderStatus.DELIVERED);
+    assertCompleteHistory(order);
+  }
+
+  /** Nothing is listed anymore then, but the request must not wait for it. */
+  @Test
+  void placingOnAStoppedInstanceStillAnswers() {
+    orders.stopProgress();
+
+    assertThat(place().status()).isEqualTo(OrderStatus.CREATED);
   }
 
   @Test
@@ -236,10 +305,84 @@ class OrderServiceTest {
     store.failNextAppends(StreamKey::isFinite, Integer.MAX_VALUE);
     time.advanceTimeBy(STEP);
 
-    orders.destroy();
+    orders.stopProgress();
     finishOrder();
 
     assertThat(store.failedAppends()).isOne();
+  }
+
+  /** Lets the next step of an order become due while the lifecycle beans stop. */
+  private static final class StepWhileStopping implements SmartLifecycle {
+
+    private final VirtualTimeScheduler time;
+    private boolean running;
+
+    StepWhileStopping(VirtualTimeScheduler time) {
+      this.time = time;
+    }
+
+    @Override
+    public void start() {
+      running = true;
+    }
+
+    @Override
+    public void stop() {
+      time.advanceTimeBy(STEP);
+      running = false;
+    }
+
+    @Override
+    public boolean isRunning() {
+      return running;
+    }
+  }
+
+  private static StoreUnavailableException redisIsDown() {
+    return new StoreUnavailableException(new IOException("Redis is down"));
+  }
+
+  /** A memory list whose changes can fail or take time as if they went to Redis. */
+  private static final class UnreliableRecentOrders implements RecentOrders {
+
+    private static final int SHORT_OUTAGE_FAILURES = 3;
+
+    private final RecentOrders delegate = new MemoryRecentOrders();
+    private Mono<Void> addDelay = Mono.empty();
+    private int failuresLeft;
+
+    void failNextChanges() {
+      failuresLeft = SHORT_OUTAGE_FAILURES;
+    }
+
+    void delayAddsUntil(Mono<Void> signal) {
+      addDelay = signal;
+    }
+
+    private Mono<Void> unlessDown(Mono<Void> change) {
+      return Mono.defer(() -> {
+        if (failuresLeft > 0) {
+          failuresLeft--;
+          return Mono.error(redisIsDown());
+        }
+        return change;
+      });
+    }
+
+    @Override
+    public Mono<Void> add(Order order) {
+      return addDelay.then(unlessDown(delegate.add(order)));
+    }
+
+    @Override
+    public Mono<Void> updateStatus(UUID orderId, OrderStatus status) {
+      return unlessDown(delegate.updateStatus(orderId, status));
+    }
+
+    @Override
+    public Mono<List<Order>> newestFirst() {
+      return delegate.newestFirst();
+    }
   }
 
   /** A memory store whose appends can fail as if Redis were down. */
@@ -269,7 +412,7 @@ class OrderServiceTest {
         if (failuresLeft > 0 && affected.test(stream)) {
           failuresLeft--;
           failureCount++;
-          return Mono.error(new StoreUnavailableException(new IOException("Redis is down")));
+          return Mono.error(redisIsDown());
         }
         return delegate.append(stream, event);
       });

@@ -11,6 +11,7 @@ import com.hikmetkutuk.sse.app.event.PublishedEvent;
 import com.hikmetkutuk.sse.app.event.PublishedEvent.Announcement;
 import com.hikmetkutuk.sse.app.event.PublishedEvent.OrderStatusChanged;
 import com.hikmetkutuk.sse.app.event.ResetReason;
+import com.hikmetkutuk.sse.app.metrics.LocalMetricsBoard;
 import com.hikmetkutuk.sse.app.metrics.StreamMetrics;
 import com.hikmetkutuk.sse.app.stream.ConnectionRegistry;
 import com.hikmetkutuk.sse.app.stream.EventStreamService;
@@ -342,7 +343,12 @@ class RedisEventStoreTest {
     var metrics = new StreamMetrics(new SimpleMeterRegistry(), properties);
     var streams =
         new EventStreamService(
-            app2, serializer, new ConnectionRegistry(properties, metrics), metrics, properties);
+            app2,
+            serializer,
+            new ConnectionRegistry(properties, metrics),
+            metrics,
+            new LocalMetricsBoard(metrics),
+            properties);
 
     StepVerifier.create(
             streams

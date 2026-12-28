@@ -9,7 +9,7 @@ import org.springframework.data.redis.RedisConnectionFailureException;
 import org.springframework.data.redis.RedisSystemException;
 
 /** Tells a Redis that cannot be reached from a command that Redis refused. */
-final class RedisOutage {
+public final class RedisOutage {
 
   private RedisOutage() {}
 
@@ -17,7 +17,7 @@ final class RedisOutage {
    * While disconnected, Lettuce throws from inside {@code request()}. Depending on the operators
    * around it, that error skips the translation of Spring Data and arrives as it is.
    */
-  static boolean isCauseOf(Throwable error) {
+  public static boolean isCauseOf(Throwable error) {
     return switch (error) {
       case RedisConnectionFailureException _, QueryTimeoutException _ -> true;
       case RedisSystemException translated -> isConnectionProblem(translated.getCause());

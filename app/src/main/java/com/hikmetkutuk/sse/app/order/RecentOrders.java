@@ -1,33 +1,26 @@
 package com.hikmetkutuk.sse.app.order;
 
 import com.hikmetkutuk.sse.app.event.OrderStatus;
-import java.util.LinkedHashMap;
+import com.hikmetkutuk.sse.app.store.StoreUnavailableException;
 import java.util.List;
-import java.util.SequencedMap;
 import java.util.UUID;
-import org.springframework.stereotype.Component;
+import reactor.core.publisher.Mono;
 
-/** The newest orders of this instance. Clients load them at the start and after a reset. */
-@Component
-class RecentOrders {
+/**
+ * The newest orders. Clients load them at the start and after a reset.
+ *
+ * <p>Every method fails with {@link StoreUnavailableException} while the list cannot be reached.
+ * Changes can be repeated safely.
+ */
+interface RecentOrders {
 
-  static final int LIMIT = 20;
+  int LIMIT = 20;
 
-  private final SequencedMap<UUID, Order> orders = new LinkedHashMap<>();
+  /** Drops the oldest order when the list is full. */
+  Mono<Void> add(Order order);
 
-  synchronized void add(Order order) {
-    orders.putLast(order.orderId(), order);
-    if (orders.size() > LIMIT) {
-      orders.pollFirstEntry();
-    }
-  }
+  /** Does nothing when the order is not known anymore. */
+  Mono<Void> updateStatus(UUID orderId, OrderStatus status);
 
-  /** Does nothing when newer orders have already pushed this one out. */
-  synchronized void updateStatus(UUID orderId, OrderStatus status) {
-    orders.computeIfPresent(orderId, (_, order) -> order.withStatus(status));
-  }
-
-  synchronized List<Order> newestFirst() {
-    return List.copyOf(orders.reversed().values());
-  }
+  Mono<List<Order>> newestFirst();
 }
