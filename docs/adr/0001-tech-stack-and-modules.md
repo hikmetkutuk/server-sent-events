@@ -5,7 +5,8 @@ Kabul edildi (2026-12-17). 2026-12-22'de `reset` ölçütü değişti ve sürüm
 2026-12-24'te akış testlerinin istemcisi değişti, `memory` moduna sipariş akışı sınırı eklendi ve duyuru ucunun açık kalması yazıldı.
 2026-12-25'te Redis deposu yazıldı; `last` alanı, sipariş yazma betiği ve komut zaman aşımları eklendi.
 Aynı gün Redis kesintisinde dönen yanıt ve siparişin yeniden denemesi yazıldı.
-2026-12-28'de sipariş listesi ve sayaçlar Redis'e taşındı. Aynı gün imaj, compose ve Nginx kararları eklendi.
+2026-12-28'de sipariş listesi ve sayaçlar Redis'e taşındı. Aynı gün imaj, compose ve Nginx kararları ile
+arayüzün yeniden bağlanma kuralları eklendi.
 
 ## Bağlam
 `server-sent-events`, Spring WebFlux ile Server-Sent Events'i (SSE) uçtan uca gösteren bir rehber projesidir.
@@ -158,6 +159,19 @@ graph TD
   `web/dist`'i `static/` altına kopyalar. `./gradlew bootRun` ve jar arayüzü içerir, Dockerfile'da Node aşaması
   gerekmez.
 - Geliştirmede `npm run dev` Vite sunucusunu açar ve `/api` isteklerini `localhost:8080`'e yönlendirir.
+- `EventSource` kopan bağlantıyı kendisi yeniler, ama `200` dışındaki yanıtlarda (`503`, `504`) kalıcı olarak kapanır.
+  Sayfa o durumda 1 sn'den 10 sn'ye artan beklemeyle yenisini açar ve son kimliği `?lastEventId=` ile taşır.
+- Kimliği olmayan olayda `lastEventId` önceki kimliği taşır. Henüz kimlik almamış yeni bir `EventSource`'ta ise boştur
+  ve boş `id:` satırından ayırt edilemez. Sayfa bu yüzden son kimliği yalnızca `reset` olayında siler, diğer olaylarda
+  boş değeri yok sayar. Günlükte kimlik "last id" diye yazılır, çünkü o olayın kendi kimliği olmayabilir.
+- Boş akışın `reset`'i tarayıcıdaki kimliği siler, ama `EventSource`'un URL'si değişmez. URL'de `?lastEventId=` varsa
+  sayfa bağlantıyı kapatıp parametresiz yeniden açar, yoksa her kopuşta yine `reset` alırdı.
+- Sipariş listesi her `reset`'te ve kaçan olay göndermeyen (`replayed` 0) her `connected` olayında yüklenir. Kimlik
+  almadan kopan istemci `reset` almaz, aradaki siparişleri ancak böyle görür. Kaçan olaylar geliyorsa liste yüklenmez:
+  eksik yoktur ve eski `order-created` olayları, yeni listeden düşmüş siparişleri geri getirirdi.
+- Yükleme sürerken gelen olaylar saklanır ve listenin üzerine yeniden uygulanır, yoksa arada değişen siparişler eski
+  durumda kalırdı.
+- Tema renkleri CSS `light-dark()` ile tek yerde tanımlıdır. CSP `index.html` içindeki `<meta>` etiketiyle verilir.
 - `EventSource` ham satırları ve yorumları dışarı vermez. Ham görünüm bu yüzden `fetch` + `ReadableStream` ile ayrı
   bir bağlantı açar ve satırları küçük bir ayrıştırıcıdan (`sse-parser.ts`) geçirir. Bu bağlantının kendi
   `connectionId`'si olur. Görüntüleyici yalnızca okur: kimlik doğrulama ve yeniden bağlanma içermez.

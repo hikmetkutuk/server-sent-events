@@ -3,12 +3,78 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="script-src 'self'; object-src 'none'; base-uri 'none'"
+    />
     <title>Server-Sent Events, live</title>
+    <link rel="icon" href="data:," />
     <script type="module" src="/src/main.ts"></script>
   </head>
   <body>
-    <main>
+    <header class="top">
       <h1>Server-Sent Events, live</h1>
+      <p>Break the connection and watch the stream recover.</p>
+      <button type="button" id="theme">Use dark theme</button>
+    </header>
+
+    <main>
+      <section class="route" id="route" aria-label="Connection" data-state="connecting">
+        <div class="path">
+          <span class="node">This browser</span>
+          <span class="wire main-wire"></span>
+          <span class="node" id="hop">Nginx</span>
+          <ul class="branches" id="branches">
+            <li data-instance="app1" data-link="idle">
+              <span class="wire"></span><span class="node app1">app1</span
+              ><span class="branch-note"></span>
+            </li>
+            <li data-instance="app2" data-link="idle">
+              <span class="wire"></span><span class="node app2">app2</span
+              ><span class="branch-note"></span>
+            </li>
+          </ul>
+        </div>
+        <div class="status">
+          <p class="headline"><output id="headline">Connecting</output></p>
+          <p class="countdown" id="countdown"></p>
+          <dl>
+            <div>
+              <dt>readyState</dt>
+              <dd id="ready-state">CONNECTING</dd>
+            </div>
+            <div>
+              <dt>Last-Event-ID</dt>
+              <dd id="last-id">none yet</dd>
+            </div>
+            <div>
+              <dt>Reconnects</dt>
+              <dd id="reconnects">0</dd>
+            </div>
+            <div>
+              <dt>Replayed</dt>
+              <dd id="replayed">0</dd>
+            </div>
+          </dl>
+        </div>
+      </section>
+
+      <div class="desk">
+        <section class="orders" aria-labelledby="orders-title">
+          <h2 id="orders-title">Orders</h2>
+          <p class="empty" id="no-orders" hidden>
+            No orders yet. Place one with <code>scripts/demo.sh order</code>.
+          </p>
+          <ul class="order-list" id="order-list"></ul>
+        </section>
+
+        <section class="stream" aria-labelledby="stream-title">
+          <h2 id="stream-title">Activity stream</h2>
+          <p class="endpoint"><code>GET /api/stream/activity</code></p>
+          <div class="log" id="log" role="log" aria-live="off" aria-label="Stream contents"></div>
+          <button type="button" id="jump" class="jump" hidden>Jump to latest</button>
+        </section>
+      </div>
     </main>
   </body>
 </html>
