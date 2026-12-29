@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Drives the stack started with `docker compose up` from the terminal. Needs only curl and Docker.
+# Drives the stack started with `docker compose up` from the terminal. Needs curl and Docker,
+# and a JDK 25 for the client command.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -18,6 +19,8 @@ usage() {
 Usage: scripts/demo.sh <command>
 
   listen [activity|dashboard|<order ID>]  print a stream as it arrives (default: activity)
+  client [--slow] [<stream>]              read a stream with the Java client, which reconnects
+                                          by itself, --slow reads only ten events a second
   order [item] [quantity]                 place an order (default: Keyboard 1)
   announce <text>                         send a text to every activity client, may span lines
   burst [count]                           publish many events at once (default: 300)
@@ -91,16 +94,33 @@ require_number() {
   [[ "$1" =~ ^[0-9]+$ ]] || fail "expected a number, got '$1'"
 }
 
-listen() {
-  local stream="${1:-activity}" path target
+# Prints the URL of activity, dashboard or the stream of an order.
+stream_url() {
+  local stream="$1" path
   case "$stream" in
     activity | dashboard) path="/api/stream/$stream" ;;
     *[!0-9a-fA-F-]*) fail "expected activity, dashboard or an order ID, got '$stream'" ;;
     *) path="/api/orders/$stream/events" ;;
   esac
-  target="$(url "$path")"
+  url "$path"
+}
+
+listen() {
+  local target
+  target="$(stream_url "${1:-activity}")"
   curl --silent --show-error --fail-with-body --no-buffer \
     --connect-timeout "$CONNECT_TIMEOUT" "$target"
+}
+
+client() {
+  local slow="" target
+  if [[ "${1:-}" == --slow ]]; then
+    slow="--slow "
+    shift
+  fi
+  (($# <= 1)) || fail "usage: client [--slow] [activity|dashboard|<order ID>]"
+  target="$(stream_url "${1:-activity}")"
+  ./gradlew --quiet --console=plain :client:run --args="$slow$target"
 }
 
 order() {
@@ -255,7 +275,7 @@ if (($# > 0)); then
 fi
 
 case "$command" in
-  listen | order | announce | burst | smoke)
+  listen | client | order | announce | burst | smoke)
     find_base_url
     "$command" "$@"
     ;;

@@ -7,7 +7,7 @@ Kabul edildi (2026-12-17). 2026-12-22'de `reset` ölçütü değişti ve sürüm
 Aynı gün Redis kesintisinde dönen yanıt ve siparişin yeniden denemesi yazıldı.
 2026-12-28'de sipariş listesi ve sayaçlar Redis'e taşındı. Aynı gün imaj, compose ve Nginx kararları ile
 arayüzün yeniden bağlanma kuralları eklendi.
-2026-12-29'da sipariş akışının bitişi, gizli sekmenin kapattığı akışlar, deney paneli ve ham görünümün kuralları eklendi.
+2026-12-29'da sipariş akışının bitişi, gizli sekmenin kapattığı akışlar, deney paneli, ham görünüm ve `client`'ın kuralları eklendi.
 
 ## Bağlam
 `server-sent-events`, Spring WebFlux ile Server-Sent Events'i (SSE) uçtan uca gösteren bir rehber projesidir.
@@ -72,8 +72,16 @@ graph TD
 - `app` paketleri özelliğe göre ayrılır: `stream`, `order`, `lab`, `event`, `store`, `metrics`. Olay modeli
   `sealed interface` + `record` olarak `event` paketindedir, olay adları tek yerde sabittir.
 - `client` bir Spring Boot uygulaması değildir. Yalnızca `spring-webflux`, `reactor-netty` ve Jackson'a bağlıdır.
+  Çalışırken `spring-context` de gerekir, çünkü `WebClient`'ın Reactor Netty bağlayıcısı oradaki bir arayüzü uygular.
   Olayları kendi küçük `record`'larıyla okur ve sunucu koduna bağımlı değildir. Böylece okur istemcinin yalnızca
   protokolü bildiğini görür.
+- `WebClient` olayları ayrıştırır ama yeniden bağlanmaz. Son kimliği saklamak, `Last-Event-ID` göndermek, `retry`
+  süresini beklemek ve `204`'te durmak `client`'ın işidir. `5xx` yanıtında ve sunucuya ulaşılamayınca arayüzle aynı
+  sürelerle dener (1 sn'den 10 sn'ye). `4xx` yanıtında vazgeçer. `: ping` yorumlarını gördüğü için 45 sn sessiz kalan
+  bağlantıyı da kopmuş sayar, `EventSource` bunu yapamaz.
+- `--slow` gerçekten yavaş okur, `?slow=true` ise yavaşlığı sunucuda canlandırır. Gerçek yavaş istemci hemen kesilmez,
+  çünkü okunmayan olaylar önce uygulama, Nginx ve Docker'ın TCP tamponlarını doldurur. macOS'ta Docker Desktop ile
+  tek denemede kesilme yaklaşık 100.000 olaydan sonra geldi. Kesilmeyi görmek için `?slow=true` kullanılır.
 - `core` modülü yok. Mantık Reactor'a gömülü, saf Java'ya çekmek yapay bir katman olurdu.
 
 ### Olay deposu ve dağıtım
