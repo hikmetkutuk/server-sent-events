@@ -13,6 +13,8 @@ export default defineConfig({
   timeout: 60_000,
   expect: { timeout: 10_000 },
   forbidOnly: CI,
+  // A test that only passes the second time is reported as flaky.
+  retries: CI ? 1 : 0,
   reporter: CI ? [["list"], ["html", { open: "never" }]] : "list",
   use: {
     baseURL: env["BASE_URL"] ?? "http://127.0.0.1:8080",

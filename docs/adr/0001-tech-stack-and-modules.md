@@ -8,6 +8,7 @@ Aynı gün Redis kesintisinde dönen yanıt ve siparişin yeniden denemesi yazı
 2026-12-28'de sipariş listesi ve sayaçlar Redis'e taşındı. Aynı gün imaj, compose ve Nginx kararları ile
 arayüzün yeniden bağlanma kuralları eklendi.
 2026-12-29'da sipariş akışının bitişi, gizli sekmenin kapattığı akışlar, deney paneli, ham görünüm ve `client`'ın kuralları eklendi.
+Aynı gün CI, rehber ve README ekran görüntüsü kararları yazıldı.
 
 ## Bağlam
 `server-sent-events`, Spring WebFlux ile Server-Sent Events'i (SSE) uçtan uca gösteren bir rehber projesidir.
@@ -24,7 +25,7 @@ Yığını belirleyen gereksinimler:
 - Java `WebClient` ile SSE tüketen istemci (`--slow`).
 - Testler: `WebTestClient`, `StepVerifier`, `VirtualTimeScheduler`, Testcontainers Redis, Playwright.
 
-Kısıtlar: okur projeyi yalnızca bir JDK ve Docker ile çalıştırabilmelidir. Çalışma ortamında Sonar benzeri
+Kısıtlar: okur projeyi yalnızca JDK 25 ve Docker ile çalıştırabilmelidir. Çalışma ortamında Sonar benzeri
 hook'lar TypeScript'i `tsconfig` ile tip denetiminden geçiriyor.
 
 ## Karar
@@ -223,8 +224,8 @@ graph TD
 - Redis testleri Testcontainers ve `@ServiceConnection` ile gerçek Redis'e karşı koşar. Aynı Redis'e bağlı iki
   `EventStore` ile instance'lar arası dağıtım sınanır.
 - `client` testlerinde sahte sunucu Reactor Netty `HttpServer`'dır, SSE satırları elle yazılır.
-- Arayüz birim testleri Vitest ile, tip denetimi `tsc --noEmit` ile yapılır. `tsconfig.json` `src/`, `test/` ve
-  `e2e/` klasörlerini kapsar. `tsconfig.src.json` yalnızca `src/`'yi yeniden denetler.
+- Arayüz birim testleri Vitest ile, tip denetimi `tsc --noEmit` ile yapılır. `tsconfig.json` `src/`, `test/`,
+  `e2e/` ve `scripts/` klasörlerini kapsar. `tsconfig.src.json` yalnızca `src/`'yi yeniden denetler.
   `web:check` tip denetimini, Vitest'i ve Prettier kontrolünü çalıştırır.
 - Uçtan uca testler `@playwright/test` ile `web/e2e/` altındadır ve `docker compose up` ile kalkan yığına karşı
   koşar. Tarayıcı Playwright'ın indirdiği Chromium'dur. `npm run e2e` ile çalışır, `./gradlew build`'e girmez.
@@ -232,8 +233,14 @@ graph TD
   sayfalar aynı aktivite akışını görür ve bir testin olay patlaması diğerlerini etkilerdi.
 - Başsız Chromium sekmeyi gizlemez. Gizli sekme testi bu yüzden `document.hidden` değerini değiştirir. Durdurulan
   instance'lar tarayıcı testinde taklit edilir, gerçeğini `scripts/demo.sh smoke` sınar.
-- `@types/node` yalnızca Playwright yapılandırması ve testleri içindir. Vite'ın tipleri onu `tsconfig.json`
-  kapsamındaki bütün dosyalara taşır. `src/` içinde `process` ya da `Buffer` kullanımını `tsconfig.src.json` yakalar.
+- `@types/node` yalnızca Playwright yapılandırması, testleri ve `scripts/` içindir. Vite'ın tipleri onu
+  `tsconfig.json` kapsamındaki bütün dosyalara taşır. `src/` içinde `process` ya da `Buffer` kullanımını `tsconfig.src.json` yakalar.
+- GitHub Actions üç iş çalıştırır. `build` `./gradlew build`'i, `gitleaks` bütün geçmişin gizli bilgi taramasını,
+  `compose-e2e` gerçek yığında `demo.sh smoke` ile Playwright testlerini koşar. Action'lar SHA ile, gitleaks imajı
+  digest ile sabittir. Sürümler elle güncellenir, Dependabot yoktur.
+- Playwright CI'da başarısız testi bir kez yeniden dener. İkincide geçen test raporda "flaky" görünür.
+- README'deki ekran görüntüsünü `npm run screenshot` (`web/scripts/screenshot.ts`) çalışan yığından alır. Depodaki tek
+  görsel odur, mimari çizimler Mermaid'dir.
 - Java için Spotless + google-java-format, TypeScript ve CSS için Prettier. PMD, Checkstyle ve ESLint yok.
 
 ## Sonuçlar
@@ -241,7 +248,7 @@ graph TD
 ### Olumlu
 - SSE `id`'si ile Redis girdi kimliği aynı şeydir. Yeniden oynatma ek bir eşleme tablosu olmadan `XRANGE` ile yapılır.
 - `memory` ve `redis` modları aynı kimlik biçimini ürettiği için istemci ve testler iki modda değişmez.
-- Okur için kurulum JDK ve Docker'dan ibarettir. Node'u Gradle eklentisi indirir.
+- Okur için kurulum JDK 25 ve Docker'dan ibarettir. Node'u Gradle eklentisi indirir.
 - Arayüz framework'süz olduğu için `EventSource` kullanımı rehberdeki kod parçalarıyla birebir eşleşir.
 - Akış testleri gerçek sunucu üzerinden geçer, başlık ve tamponlama davranışı test ortamında da gerçektir.
 

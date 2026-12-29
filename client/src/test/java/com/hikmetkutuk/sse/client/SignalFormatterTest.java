@@ -30,6 +30,14 @@ class SignalFormatterTest {
         .isEqualTo("7-0  " + name + "  " + expected);
   }
 
+  /** The reset of an empty stream clears the last id with an empty one. */
+  @Test
+  void leavesOutAnEmptyId() {
+    var reset = ServerSentEvent.builder("{\"reason\":\"unknown-event-id\"}").event("reset").id("");
+
+    assertThat(format(reset)).isEqualTo("reset  unknown-event-id, missed events are lost");
+  }
+
   @Test
   void printsDataItDoesNotUnderstandAsItCame() {
     assertThat(format(ServerSentEvent.builder("{}").event("new-event"))).isEqualTo("new-event  {}");

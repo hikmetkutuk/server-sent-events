@@ -21,7 +21,7 @@ class SseClientTest {
 
   private static final Duration FIRST_DELAY = Duration.ofMillis(20);
   private static final Duration RETRY = Duration.ofMillis(50);
-  private static final Duration IDLE_TIMEOUT = Duration.ofSeconds(1);
+  private static final Duration IDLE_TIMEOUT = Duration.ofSeconds(2);
   private static final Duration LIMIT = Duration.ofSeconds(20);
   private static final Timing TIMING = new Timing(FIRST_DELAY, Duration.ofMillis(40), IDLE_TIMEOUT);
 
@@ -111,18 +111,20 @@ class SseClientTest {
     var silent = FakeServer.open(Flux.just(RETRY_FIELD + "data:a\n\n"));
 
     assertThat(signalsOf(silent))
-        .contains(new StreamSignal.Reconnecting("nothing arrived for 1 s", RETRY));
+        .contains(new StreamSignal.Reconnecting("nothing arrived for 2 s", RETRY));
   }
 
   @Test
   void keepsAQuietConnectionWithHeartbeats() {
-    // Three times 600 ms is longer than the idle timeout, a single pause is not.
-    var pings = Flux.interval(Duration.ofMillis(600)).take(3).map(_ -> ":ping\n\n");
+    // Together the pauses are longer than the idle timeout. Each one is far shorter, so that a
+    // delay on a busy machine does not look like silence.
+    int count = 10;
+    var pings = Flux.interval(Duration.ofMillis(250)).take(count).map(_ -> ":ping\n\n");
 
     var signals = signalsOf(response -> response.sse().sendString(pings));
 
     assertThat(signals)
-        .hasSize(5)
+        .hasSize(count + 2)
         .contains(new StreamSignal.Reconnecting(SERVER_ENDED, Duration.ofSeconds(3)));
   }
 

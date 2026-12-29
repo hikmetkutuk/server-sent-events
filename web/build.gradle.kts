@@ -42,6 +42,7 @@ val npmCheck = tasks.register<NpmTask>("npmCheck") {
     inputs.files(
         "test",
         "e2e",
+        "scripts",
         "playwright.config.ts",
         "tsconfig.src.json",
         ".prettierrc.json",
