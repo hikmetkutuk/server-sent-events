@@ -215,10 +215,17 @@ graph TD
 - Redis testleri Testcontainers ve `@ServiceConnection` ile gerçek Redis'e karşı koşar. Aynı Redis'e bağlı iki
   `EventStore` ile instance'lar arası dağıtım sınanır.
 - `client` testlerinde sahte sunucu Reactor Netty `HttpServer`'dır, SSE satırları elle yazılır.
-- Arayüz birim testleri Vitest ile, tip denetimi `tsc --noEmit` ile yapılır. Tek `tsconfig` `src/`, `test/` ve
-  `e2e/` klasörlerini kapsar. `web:check` tip denetimini, Vitest'i ve Prettier kontrolünü çalıştırır.
+- Arayüz birim testleri Vitest ile, tip denetimi `tsc --noEmit` ile yapılır. `tsconfig.json` `src/`, `test/` ve
+  `e2e/` klasörlerini kapsar. `tsconfig.src.json` yalnızca `src/`'yi yeniden denetler.
+  `web:check` tip denetimini, Vitest'i ve Prettier kontrolünü çalıştırır.
 - Uçtan uca testler `@playwright/test` ile `web/e2e/` altındadır ve `docker compose up` ile kalkan yığına karşı
   koşar. Tarayıcı Playwright'ın indirdiği Chromium'dur. `npm run e2e` ile çalışır, `./gradlew build`'e girmez.
+  Adres varsayılan olarak `http://127.0.0.1:8080`'dir, `BASE_URL` ile değişir. Testler sırayla çalışır, çünkü bütün
+  sayfalar aynı aktivite akışını görür ve bir testin olay patlaması diğerlerini etkilerdi.
+- Başsız Chromium sekmeyi gizlemez. Gizli sekme testi bu yüzden `document.hidden` değerini değiştirir. Durdurulan
+  instance'lar tarayıcı testinde taklit edilir, gerçeğini `scripts/demo.sh smoke` sınar.
+- `@types/node` yalnızca Playwright yapılandırması ve testleri içindir. Vite'ın tipleri onu `tsconfig.json`
+  kapsamındaki bütün dosyalara taşır. `src/` içinde `process` ya da `Buffer` kullanımını `tsconfig.src.json` yakalar.
 - Java için Spotless + google-java-format, TypeScript ve CSS için Prettier. PMD, Checkstyle ve ESLint yok.
 
 ## Sonuçlar

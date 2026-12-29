@@ -6,13 +6,16 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "typecheck": "tsc --noEmit",
-    "test": "vitest run",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.src.json",
+    "test": "vitest run --dir test",
+    "e2e": "playwright test",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "check": "npm run typecheck && npm run test && npm run format:check"
   },
   "devDependencies": {
+    "@playwright/test": "1.66.1",
+    "@types/node": "26.6.12",
     "prettier": "3.10.3",
     "typescript": "7.1.2",
     "vite": "8.4.5",

@@ -39,8 +39,14 @@ val npmCheck = tasks.register<NpmTask>("npmCheck") {
     dependsOn(tasks.npmInstall)
     args = listOf("run", "check")
     inputs.files(sources).withPathSensitivity(PathSensitivity.RELATIVE)
-    inputs.files("test", ".prettierrc.json", ".prettierignore")
-        .withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.files(
+        "test",
+        "e2e",
+        "playwright.config.ts",
+        "tsconfig.src.json",
+        ".prettierrc.json",
+        ".prettierignore",
+    ).withPathSensitivity(PathSensitivity.RELATIVE)
     val marker = layout.buildDirectory.file("npm-check.ok")
     outputs.file(marker)
     doLast { marker.get().asFile.writeText("ok") }
