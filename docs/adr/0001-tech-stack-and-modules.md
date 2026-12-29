@@ -8,7 +8,7 @@ Aynı gün Redis kesintisinde dönen yanıt ve siparişin yeniden denemesi yazı
 2026-12-28'de sipariş listesi ve sayaçlar Redis'e taşındı. Aynı gün imaj, compose ve Nginx kararları ile
 arayüzün yeniden bağlanma kuralları eklendi.
 2026-12-29'da sipariş akışının bitişi, gizli sekmenin kapattığı akışlar, deney paneli, ham görünüm ve `client`'ın kuralları eklendi.
-Aynı gün CI, rehber ve README ekran görüntüsü kararları yazıldı.
+Aynı gün CI, rehber ve README ekran görüntüsü kararları ile yayın öncesi güvenlik düzeltmeleri yazıldı.
 
 ## Bağlam
 `server-sent-events`, Spring WebFlux ile Server-Sent Events'i (SSE) uçtan uca gösteren bir rehber projesidir.
@@ -148,10 +148,14 @@ graph TD
 - İmaj iki aşamalıdır. Derleme `eclipse-temurin:25.0.5.1_2-jdk-noble`, çalışma `25.0.5.1_2-jre-alpine` üzerindedir.
   Gradle'ın indirdiği resmî Node glibc ister, bu yüzden derleme aşaması Alpine değildir. Node 26 ayrıca `libatomic1`
   ister.
+- Çalışma aşaması `apk upgrade` ile temel imajdan yeni güvenlik düzeltmelerini alır. Bedeli, aynı Dockerfile'ın farklı
+  günlerde farklı paket sürümleri üretebilmesidir. Redis ve Nginx imajları olduğu gibi kullanılır.
 - Uygulama root olmayan kullanıcıyla ve salt okunur dosya sistemiyle çalışır. `stop_grace_period` 35 sn'dir, çünkü
   Spring Boot düzgün kapanışa 30 sn tanır.
 - Dışarıya yalnızca Nginx açılır, o da `127.0.0.1` üzerinde. Port `HTTP_PORT` ile değişir. `SSE_STORE=memory` iki
   instance'ın olay paylaşmadığı durumu gösterir.
+- Nginx yalnızca `localhost` ve `127.0.0.1` adlarına yanıt verir, diğerleri `403` alır (DNS rebinding). Yanıtlara
+  `X-Frame-Options: DENY` ve `X-Content-Type-Options: nosniff` ekler.
 - Instance `?instance=app1|app2` ile seçilir, çünkü `EventSource` başlık gönderemez. Diğer instance yedektir. Seçilen
   durmuşsa istemci `502` yerine diğerine bağlanır ve hangisine bağlandığını `connected` olayından öğrenir.
 - `/api/lab/auto-traffic` bunun istisnasıdır, yedeği yoktur. Otomatik sipariş ayarı tek bir instance'ın belleğindedir.

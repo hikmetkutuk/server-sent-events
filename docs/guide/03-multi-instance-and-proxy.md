@@ -91,6 +91,10 @@ Test: `RedisOutageTest.newRequestsGet503WhileOpenStreamsStayOpen`.
 Uygulama da her akışta `X-Accel-Buffering: no` başlığını gönderir. Nginx bu başlığı görünce, ayar unutulmuş olsa bile
 o yanıtı biriktirmez.
 
+Aynı dosya yalnızca `localhost` ve `127.0.0.1` adlarına yanıt verir, diğer adlar `403` alır. Aksi halde bir site kendi
+adını `127.0.0.1`'e yönlendirip (DNS rebinding) ziyaretçinin tarayıcısından bu uygulamaya istek gönderebilirdi. Demoyu
+başka bir adla açacaksanız o adı `server_name` satırına ekleyin.
+
 Asıl tuzak gzip ile buffering'in birleşmesidir. `nginx:1.30.9-alpine` ile, saniyede bir olay gönderip 7 sn ölçtük.
 gzip'in açık olduğu satırlarda `gzip_types text/event-stream` de ayarlıydı. Nginx varsayılan olarak yalnızca `text/html`
 sıkıştırır, bu yüzden tek başına `gzip on` akışı etkilemez.

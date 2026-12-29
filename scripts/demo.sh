@@ -227,6 +227,15 @@ check_failover() {
   echo "ok  a client that chooses the stopped $instance is served by $backup"
 }
 
+# check_foreign_host: a website whose name points to this machine must not reach the application.
+check_foreign_host() {
+  local status
+  status="$(curl --silent --output /dev/null --write-out '%{http_code}' \
+    --max-time "$REQUEST_TIMEOUT" --header "Host: example.com" "$(url /api/orders)")" || true
+  [[ "$status" == 403 ]] || fail "expected 403 for a foreign host name, got $status"
+  echo "ok  a foreign host name is rejected"
+}
+
 smoke() {
   local activity order_events response order_id created last_id status
   smoke_dir="$(mktemp -d)"
@@ -234,6 +243,7 @@ smoke() {
   activity="$smoke_dir/activity"
   order_events="$smoke_dir/order"
 
+  check_foreign_host
   start_listener app1 "$activity"
   wait_for "$activity" "event:connected"
   # Choosing an instance is only a preference, so check which one answered.

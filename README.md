@@ -69,9 +69,13 @@ Java 25, Spring Boot 4.2.1, Redis 8.12.2 ve Nginx 1.30.9 kullanılıyor.
 JDK 25 ve Docker gerekir. Node'u Gradle indirir.
 
 ```bash
-./gradlew build          # derleme, bütün birim ve Redis testleri, biçim denetimi
-./gradlew :app:bootRun   # tek instance, olaylar bellekte, deney paneli kapalı
+# derleme, bütün birim ve Redis testleri, biçim denetimi
+./gradlew build
+# tek instance, olaylar bellekte, deney paneli kapalı
+./gradlew :app:bootRun --args='--server.address=127.0.0.1'
 ```
+
+`--server.address` olmadan uygulama bütün ağ arayüzlerinde dinler ve aynı ağdaki herkes ona erişebilir.
 
 Uçtan uca testlerin nasıl çalıştığı [rehberin 4. sayfasında](docs/guide/04-clients-and-testing.md#testler).
 
