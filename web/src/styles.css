@@ -49,7 +49,8 @@ h2,
 p,
 ul,
 dl,
-dd {
+dd,
+fieldset {
   margin: 0;
   padding: 0;
   border: 0;
@@ -68,6 +69,16 @@ h2 {
   font-size: 1.05rem;
 }
 
+legend {
+  padding: 0;
+  font-size: 0.87rem;
+  font-weight: 600;
+}
+
+fieldset {
+  min-width: 0;
+}
+
 button {
   font: inherit;
   min-height: 40px;
@@ -83,7 +94,25 @@ button:hover {
   border-color: var(--ink);
 }
 
-:focus-visible {
+button.primary {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--panel);
+  font-weight: 600;
+}
+
+/* Only for screen readers. */
+.sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+:focus-visible,
+.segments input:focus-visible + span,
+.products input:focus-visible + span {
   outline: 3px solid var(--app1);
   outline-offset: 2px;
 }
@@ -124,7 +153,8 @@ main {
 
 .route,
 .orders,
-.stream {
+.stream,
+.metrics {
   min-width: 0;
   padding: 18px;
   border: 1px solid var(--line);
@@ -252,6 +282,81 @@ dd {
   gap: 16px;
 }
 
+#order-form {
+  display: grid;
+  gap: 10px;
+}
+
+.product-list {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.products label,
+.segments label {
+  position: relative;
+}
+
+/* Covers its label invisibly, so it keeps the clicks and the arrow keys of a radio button. */
+.products input,
+.segments input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.products span {
+  display: block;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+
+.products input:checked + span {
+  border-color: var(--ink);
+  box-shadow: inset 0 0 0 1px var(--ink);
+  font-weight: 600;
+}
+
+.buy {
+  display: flex;
+  align-items: end;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.stepper {
+  display: flex;
+  align-items: center;
+  margin-top: 6px;
+}
+
+.stepper button {
+  width: 40px;
+  padding: 0;
+}
+
+.stepper output {
+  width: 34px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.form-error {
+  color: var(--bad);
+  font-weight: 600;
+}
+
+.form-error:empty {
+  display: none;
+}
+
 .empty {
   color: var(--muted);
 }
@@ -260,14 +365,31 @@ dd {
   display: grid;
   align-content: start;
   gap: 8px;
-  max-height: 460px;
+  max-height: 340px;
   overflow: auto;
 }
 
 .order-card {
+  display: block;
+  width: 100%;
   padding: 10px 12px;
-  border: 1px solid var(--line);
-  border-radius: 6px;
+  border-color: var(--line);
+  text-align: left;
+}
+
+/* The list clips what lies outside of it. */
+.order-card:focus-visible {
+  outline-offset: -3px;
+}
+
+.order-card[aria-pressed="true"] {
+  border-color: var(--ink);
+  box-shadow: inset 0 0 0 1px var(--ink);
+}
+
+/* A gap keeps it apart from the border of the selection, high contrast modes give both one colour. */
+.order-card[aria-pressed="true"]:focus-visible {
+  outline-offset: -7px;
 }
 
 .order-line {
@@ -308,6 +430,38 @@ dd {
   display: flex;
   flex-direction: column;
   gap: 10px;
+}
+
+.stream-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+}
+
+.segments {
+  display: flex;
+  overflow: hidden;
+  border: 1px solid var(--control);
+  border-radius: 6px;
+}
+
+.segments span {
+  display: block;
+  padding: 5px 12px;
+}
+
+.segments label + label span {
+  border-left: 1px solid var(--control);
+}
+
+.segments input:checked + span {
+  background: var(--ink);
+  color: var(--panel);
+}
+
+.segments input:focus-visible + span {
+  outline-offset: -3px;
 }
 
 .endpoint {
@@ -394,6 +548,54 @@ code {
   border-color: var(--ink);
 }
 
+/* Instances */
+.metrics {
+  overflow-x: auto;
+}
+
+.metrics-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 16px;
+}
+
+.metrics-head output {
+  color: var(--bad);
+}
+
+table {
+  width: 100%;
+  margin-top: 8px;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+th,
+td {
+  padding: 8px 12px 8px 0;
+  border-bottom: 1px solid var(--line);
+  text-align: right;
+}
+
+th:first-child {
+  text-align: left;
+}
+
+thead th {
+  color: var(--muted);
+  font-size: 0.82rem;
+  font-weight: 500;
+}
+
+tbody th {
+  color: var(--who);
+}
+
+tbody tr:last-child > * {
+  border-bottom: 0;
+}
+
 @media (max-width: 1180px) {
   .route {
     grid-template-columns: minmax(0, 1fr);
@@ -458,5 +660,29 @@ code {
   .row .via {
     grid-row: 1;
     grid-column: 3;
+  }
+}
+
+/* High contrast modes replace the colours and drop the shadows that show what is selected. */
+@media (forced-colors: active) {
+  .segments input:checked + span {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+  }
+
+  .segments input:checked:focus-visible + span {
+    outline-color: HighlightText;
+  }
+
+  /* The padding shrinks by as much as the border grows, so nothing moves. */
+  .products input:checked + span {
+    padding: 6px 8px;
+    border: 3px solid Highlight;
+  }
+
+  .order-card[aria-pressed="true"] {
+    padding: 8px 10px;
+    border: 3px solid Highlight;
   }
 }

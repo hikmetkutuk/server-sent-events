@@ -62,19 +62,101 @@
       <div class="desk">
         <section class="orders" aria-labelledby="orders-title">
           <h2 id="orders-title">Orders</h2>
+          <form id="order-form">
+            <fieldset class="products">
+              <legend>Product</legend>
+              <div class="product-list">
+                <label
+                  ><input type="radio" name="product" value="Keyboard" checked /><span
+                    >Keyboard</span
+                  ></label
+                >
+                <label
+                  ><input type="radio" name="product" value="Headphones" /><span
+                    >Headphones</span
+                  ></label
+                >
+                <label
+                  ><input type="radio" name="product" value="Backpack" /><span
+                    >Backpack</span
+                  ></label
+                >
+                <label
+                  ><input type="radio" name="product" value="Desk lamp" /><span
+                    >Desk lamp</span
+                  ></label
+                >
+                <label
+                  ><input type="radio" name="product" value="Notebook" /><span
+                    >Notebook</span
+                  ></label
+                >
+                <label
+                  ><input type="radio" name="product" value="Water bottle" /><span
+                    >Water bottle</span
+                  ></label
+                >
+              </div>
+            </fieldset>
+            <div class="buy">
+              <fieldset>
+                <legend>Quantity</legend>
+                <div class="stepper">
+                  <button type="button" id="less" aria-label="One less">−</button>
+                  <output id="quantity">1</output>
+                  <button type="button" id="more" aria-label="One more">+</button>
+                </div>
+              </fieldset>
+              <button type="submit" class="primary">Place order</button>
+            </div>
+            <p class="form-error" id="order-error" role="alert"></p>
+          </form>
           <p class="empty" id="no-orders" hidden>
-            No orders yet. Place one with <code>scripts/demo.sh order</code>.
+            No orders yet. Place one to open its own stream.
           </p>
           <ul class="order-list" id="order-list"></ul>
         </section>
 
         <section class="stream" aria-labelledby="stream-title">
-          <h2 id="stream-title">Activity stream</h2>
-          <p class="endpoint"><code>GET /api/stream/activity</code></p>
+          <div class="stream-head">
+            <h2 id="stream-title">Stream</h2>
+            <fieldset class="segments" id="stream-picker">
+              <legend class="sr">Stream</legend>
+              <label
+                ><input type="radio" name="stream" value="activity" checked /><span
+                  >Activity</span
+                ></label
+              >
+              <label><input type="radio" name="stream" value="order" /><span>Order</span></label>
+              <label
+                ><input type="radio" name="stream" value="dashboard" /><span>Dashboard</span></label
+              >
+            </fieldset>
+          </div>
+          <p class="endpoint"><code id="endpoint"></code></p>
           <div class="log" id="log" role="log" aria-live="off" aria-label="Stream contents"></div>
           <button type="button" id="jump" class="jump" hidden>Jump to latest</button>
         </section>
       </div>
+
+      <section class="metrics" aria-labelledby="metrics-title">
+        <div class="metrics-head">
+          <h2 id="metrics-title">Instances</h2>
+          <output id="metrics-state"></output>
+        </div>
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">Instance</th>
+              <th scope="col">Open connections</th>
+              <th scope="col">Sent</th>
+              <th scope="col">Replayed</th>
+              <th scope="col">Cut for being slow</th>
+            </tr>
+          </thead>
+          <tbody id="metrics-rows"></tbody>
+        </table>
+      </section>
     </main>
   </body>
 </html>

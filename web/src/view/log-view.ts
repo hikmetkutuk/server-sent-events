@@ -1,9 +1,9 @@
 import { describeEvent, type Note } from "../describe";
+import { EndFollower } from "../end-follower";
 import type { StreamEvent } from "../protocol";
+import { StreamLog } from "../stream-log";
+import type { StreamName } from "../streams";
 import { byId, element, oncePerFrame } from "./dom";
-
-const MAX_ROWS = 200;
-const FOLLOW_THRESHOLD_PX = 40;
 
 const eventRow = (event: StreamEvent, id: string): HTMLElement => {
   const { text, via } = describeEvent(event);
@@ -19,57 +19,71 @@ const eventRow = (event: StreamEvent, id: string): HTMLElement => {
   return row;
 };
 
-/** The newest events. Follows the end until the user scrolls up. */
+/** The rows are only in the page while their stream is shown. */
+const newLog = () => new StreamLog<HTMLElement, HTMLElement>(element("div"));
+
+/** Shows the log of one stream at a time. Follows the end until the user scrolls up. */
 export class LogView {
   readonly #box = byId("log");
   readonly #jump = byId("jump");
+  readonly #follower = new EndFollower(this.#box);
   readonly #requestRender = oncePerFrame(() => this.#render());
-  #waiting: HTMLElement[] = [];
-  #following = true;
+  readonly #logs: Record<StreamName, ReturnType<typeof newLog>> = {
+    activity: newLog(),
+    order: newLog(),
+    dashboard: newLog(),
+  };
 
   constructor() {
     // The keyboard scrolls the box, and "Jump to latest" moves the focus to it.
     this.#box.tabIndex = 0;
     this.#box.addEventListener("scroll", () => {
-      const { scrollHeight, scrollTop, clientHeight } = this.#box;
-      this.#follow(scrollHeight - scrollTop - clientHeight < FOLLOW_THRESHOLD_PX);
+      this.#follower.scrolled();
+      this.#showJump();
     });
+    new ResizeObserver(() => this.#follower.keepAtEnd()).observe(this.#box);
     this.#jump.addEventListener("click", () => {
-      this.#follow(true);
-      this.#scrollToEnd();
+      this.#followEnd();
       this.#box.focus();
     });
   }
 
-  addEvent(event: StreamEvent, id: string): void {
-    this.#add(eventRow(event, id));
+  show(stream: StreamName): void {
+    const log = this.#logs[stream];
+    log.flush();
+    this.#box.replaceChildren(log.rows);
+    this.#followEnd();
   }
 
-  addNote({ text, tone }: Note): void {
-    this.#add(element("p", `mark ${tone}`, text));
+  clear(stream: StreamName): void {
+    this.#logs[stream].clear();
   }
 
-  #add(row: HTMLElement): void {
-    this.#waiting.push(row);
-    // Hidden tabs render no frames, so the waiting rows need a limit as well.
-    if (this.#waiting.length > MAX_ROWS) this.#waiting.shift();
+  addEvent(stream: StreamName, event: StreamEvent, id: string): void {
+    this.#add(stream, eventRow(event, id));
+  }
+
+  addNote(stream: StreamName, { text, tone }: Note): void {
+    this.#add(stream, element("p", `mark ${tone}`, text));
+  }
+
+  #add(stream: StreamName, row: HTMLElement): void {
+    this.#logs[stream].add(row);
     this.#requestRender();
   }
 
   /** Adds, trims and scrolls in one step: no scroll event can see a half-finished log. */
   #render(): void {
-    this.#box.append(...this.#waiting);
-    this.#waiting = [];
-    while (this.#box.childElementCount > MAX_ROWS) this.#box.firstElementChild?.remove();
-    if (this.#following) this.#scrollToEnd();
+    for (const log of Object.values(this.#logs)) log.flush();
+    this.#follower.keepAtEnd();
   }
 
-  #follow(following: boolean): void {
-    this.#following = following;
-    this.#jump.hidden = following;
+  #followEnd(): void {
+    this.#follower.follow();
+    this.#showJump();
   }
 
-  #scrollToEnd(): void {
-    this.#box.scrollTop = this.#box.scrollHeight;
+  #showJump(): void {
+    this.#jump.hidden = this.#follower.following;
   }
 }

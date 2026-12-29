@@ -32,6 +32,10 @@ export interface ConnectionState {
   readonly retryAt: number;
 }
 
+/** A new EventSource cannot send the Last-Event-ID header, so the id travels in the URL. */
+export const withLastEventId = (path: string, id: string): string =>
+  id === "" ? path : `${path}?${new URLSearchParams({ lastEventId: id })}`;
+
 /** The part of EventSource used here, so that tests can replace it. */
 export interface Source {
   readonly readyState: number;
@@ -63,6 +67,8 @@ export class ResilientStream {
   #connections = 0;
   #replayed = 0;
   #retryAt = 0;
+  #retry: ReturnType<typeof setTimeout> | undefined;
+  #paused = false;
 
   constructor(
     path: string,
@@ -87,20 +93,30 @@ export class ResilientStream {
     };
   }
 
+  /** Closes the connection until `resume`. The server is not told, it just sees the client leave. */
+  pause(): void {
+    this.#paused = true;
+    clearTimeout(this.#retry);
+    this.#source.close();
+    this.#instance = undefined;
+    this.#phase = PHASE.connecting;
+  }
+
+  /** Continues after the last event, so nothing that happened during the pause is missing. */
+  resume(): void {
+    if (!this.#paused) return;
+    this.#paused = false;
+    this.#reopen();
+  }
+
   #open(): Source {
     this.#idInUrl = this.#lastEventId !== "";
-    const source = this.#connect(this.#url());
+    const source = this.#connect(withLastEventId(this.#path, this.#lastEventId));
     for (const name of Object.values(EVENT)) {
       source.addEventListener(name, (message) => this.#receive(name, message));
     }
     source.addEventListener("error", () => this.#fail());
     return source;
-  }
-
-  /** A new EventSource cannot send the Last-Event-ID header, so the id travels in the URL. */
-  #url(): string {
-    if (this.#lastEventId === "") return this.#path;
-    return `${this.#path}?${new URLSearchParams({ lastEventId: this.#lastEventId })}`;
   }
 
   #receive(name: EventName, message: MessageEvent<string>): void {
@@ -141,7 +157,7 @@ export class ResilientStream {
     if (this.#source.readyState === CLOSED) {
       const delay = this.#backoff.next();
       this.#retryAt = Date.now() + delay;
-      setTimeout(() => this.#reopen(), delay);
+      this.#retry = setTimeout(() => this.#reopen(), delay);
       this.#moveTo(PHASE.refused);
       return;
     }

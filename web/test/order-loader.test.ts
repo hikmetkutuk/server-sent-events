@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OrderBook, type Order } from "../src/order-book";
-import { fetchOrders, OrderLoader } from "../src/order-loader";
+import { OrderLoader } from "../src/order-loader";
 import { changed, connected, created, order, reset } from "./orders";
 
 beforeEach(() => {
@@ -9,7 +9,6 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
-  vi.unstubAllGlobals();
 });
 
 const setUp = (fetchList: () => Promise<Order[]>) => {
@@ -107,9 +106,4 @@ describe("an event of the stream", () => {
     expect(book.newestFirst()).toEqual([order("b", "SHIPPED")]);
     expect(fetchList).not.toHaveBeenCalled();
   });
-});
-
-it("treats an error status as a failure", async () => {
-  vi.stubGlobal("fetch", () => Promise.resolve(new Response("{}", { status: 503 })));
-  await expect(fetchOrders()).rejects.toThrow("503");
 });

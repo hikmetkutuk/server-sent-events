@@ -1,15 +1,7 @@
 import { Backoff } from "./backoff";
 import type { Order, OrderBook } from "./order-book";
+import { fetchOrders } from "./orders-api";
 import { EVENT, type StreamEvent } from "./protocol";
-
-const ORDERS_PATH = "/api/orders";
-const TIMEOUT_MS = 10_000;
-
-export const fetchOrders = async (): Promise<Order[]> => {
-  const response = await fetch(ORDERS_PATH, { signal: AbortSignal.timeout(TIMEOUT_MS) });
-  if (!response.ok) throw new Error(`GET ${ORDERS_PATH} answered ${response.status}`);
-  return (await response.json()) as Order[];
-};
 
 export interface LoadListener {
   onLoaded(): void;

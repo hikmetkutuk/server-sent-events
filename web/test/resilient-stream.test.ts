@@ -1,74 +1,22 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { EVENT, type EventName, type StreamEvent } from "../src/protocol";
-import {
-  BROWSER_RETRY_MS,
-  ResilientStream,
-  type Phase,
-  type Source,
-} from "../src/resilient-stream";
+import { EVENT, type StreamEvent } from "../src/protocol";
+import { BROWSER_RETRY_MS, PHASE, ResilientStream, type Phase } from "../src/resilient-stream";
+import { CLOSED, CONNECTING, fakeSources } from "./fake-source";
 
 const PATH = "/api/stream/activity";
 const FIRST_ID = "100-0";
 const NEXT_ID = "101-0";
 const RESET_DATA = '{"reason":"unknown-event-id"}';
-const CONNECTING = 0;
-const OPEN = 1;
-const CLOSED = 2;
-
-type Listener = (event: MessageEvent<string>) => void;
-
-/** Behaves like the browser's EventSource, but the test decides what happens. */
-class FakeSource implements Source {
-  readonly url: string;
-  readonly #listeners = new Map<string, Listener>();
-  readyState = CONNECTING;
-
-  constructor(url: string) {
-    this.url = url;
-  }
-
-  close(): void {
-    this.readyState = CLOSED;
-  }
-
-  addEventListener(type: string, listener: Listener): void {
-    this.#listeners.set(type, listener);
-  }
-
-  send(name: EventName, data: string, lastEventId: string): void {
-    this.readyState = OPEN;
-    this.#listeners.get(name)?.(new MessageEvent(name, { data, lastEventId }));
-  }
-
-  connected(lastEventId = "", replayed = 0): void {
-    const data = JSON.stringify({ instance: "app1", connectionId: "c-1", replayed });
-    this.send(EVENT.connected, data, lastEventId);
-  }
-
-  fail(readyState: number): void {
-    this.readyState = readyState;
-    this.#listeners.get("error")?.(new MessageEvent("error"));
-  }
-}
 
 const start = () => {
-  const sources: FakeSource[] = [];
+  const { sources, connect, latest } = fakeSources();
   const phases: Phase[] = [];
   const events: StreamEvent[] = [];
   const stream = new ResilientStream(
     PATH,
     { onEvent: (event) => events.push(event), onPhase: ({ phase }) => phases.push(phase) },
-    (url) => {
-      const source = new FakeSource(url);
-      sources.push(source);
-      return source;
-    },
+    connect,
   );
-  const latest = (): FakeSource => {
-    const source = sources.at(-1);
-    if (!source) throw new Error("no connection was opened");
-    return source;
-  };
   return { stream, sources, phases, events, latest };
 };
 
@@ -82,10 +30,10 @@ afterEach(() => {
 
 it("is live once the server says which instance answered", () => {
   const { stream, latest } = start();
-  expect(stream.state.phase).toBe("connecting");
+  expect(stream.state.phase).toBe(PHASE.connecting);
   latest().connected(FIRST_ID);
   expect(stream.state).toMatchObject({
-    phase: "live",
+    phase: PHASE.live,
     instance: "app1",
     lastEventId: FIRST_ID,
     reconnects: 0,
@@ -103,7 +51,7 @@ describe("a broken connection", () => {
     const { stream, sources, latest } = start();
     latest().connected(FIRST_ID);
     latest().fail(CONNECTING);
-    expect(stream.state).toMatchObject({ phase: "lost", instance: undefined });
+    expect(stream.state).toMatchObject({ phase: PHASE.lost, instance: undefined });
     expect(stream.state.retryAt).toBe(Date.now() + BROWSER_RETRY_MS);
     vi.advanceTimersByTime(60_000);
     expect(sources).toHaveLength(1);
@@ -114,7 +62,7 @@ describe("a broken connection", () => {
     latest().connected(FIRST_ID);
     latest().fail(CONNECTING);
     latest().fail(CONNECTING);
-    expect(phases).toEqual(["live", "lost"]);
+    expect(phases).toEqual([PHASE.live, PHASE.lost]);
   });
 
   it("counts the reconnect and the replayed events when it is back", () => {
@@ -122,7 +70,7 @@ describe("a broken connection", () => {
     latest().connected(FIRST_ID);
     latest().fail(CONNECTING);
     latest().connected(FIRST_ID, 7);
-    expect(stream.state).toMatchObject({ phase: "live", reconnects: 1, replayed: 7 });
+    expect(stream.state).toMatchObject({ phase: PHASE.live, reconnects: 1, replayed: 7 });
   });
 });
 
@@ -135,7 +83,7 @@ describe("a refused connection", () => {
     expect(sources).toHaveLength(1);
     vi.advanceTimersByTime(1);
     expect(latest().url).toBe(`${PATH}?lastEventId=${FIRST_ID}`);
-    expect(phases).toEqual(["live", "refused", "connecting"]);
+    expect(phases).toEqual([PHASE.live, PHASE.refused, PHASE.connecting]);
   });
 
   it("is opened without a parameter when there is no id yet", () => {
@@ -216,5 +164,35 @@ describe("the last event id", () => {
     latest().connected(FIRST_ID);
     latest().send(EVENT.reset, RESET_DATA, "");
     expect(sources).toHaveLength(1);
+  });
+});
+
+describe("a paused stream", () => {
+  it("closes the connection and continues after the last event", () => {
+    const { stream, sources, latest } = start();
+    latest().connected(FIRST_ID);
+    stream.pause();
+    expect(latest().readyState).toBe(CLOSED);
+    expect(stream.state).toMatchObject({ phase: PHASE.connecting, instance: undefined });
+    stream.resume();
+    expect(sources.map(({ url }) => url)).toEqual([PATH, `${PATH}?lastEventId=${FIRST_ID}`]);
+  });
+
+  it("does not come back through a retry that was waiting", () => {
+    const { stream, sources, latest } = start();
+    latest().fail(CLOSED);
+    stream.pause();
+    vi.advanceTimersByTime(60_000);
+    expect(sources).toHaveLength(1);
+  });
+
+  it("is opened once, and only if it was paused", () => {
+    const { stream, sources } = start();
+    stream.resume();
+    expect(sources).toHaveLength(1);
+    stream.pause();
+    stream.resume();
+    stream.resume();
+    expect(sources).toHaveLength(2);
   });
 });

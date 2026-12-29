@@ -5,6 +5,7 @@ export const EVENT = {
   orderStatus: "order-status",
   announcement: "announcement",
   reset: "reset",
+  metrics: "metrics",
 } as const;
 
 /** Steps of an order, in the order they happen. */
@@ -15,6 +16,9 @@ export const ORDER_STATUSES = [
   "SHIPPED",
   "DELIVERED",
 ] as const;
+
+/** Ends the stream of the order. */
+export const LAST_STATUS = "DELIVERED" satisfies OrderStatus;
 
 export type EventName = (typeof EVENT)[keyof typeof EVENT];
 export type OrderStatus = (typeof ORDER_STATUSES)[number];
@@ -40,12 +44,23 @@ export interface OrderStatusChanged {
   readonly publishedBy: string;
 }
 
+/** Counters of one instance since it started, apart from `connections`, which are open now. */
+export interface Metrics {
+  readonly instance: string;
+  readonly connections: number;
+  readonly sent: number;
+  readonly replayed: number;
+  /** Connections that were cut because the client was too slow. */
+  readonly dropped: number;
+}
+
 export type StreamEvent =
   | { readonly name: typeof EVENT.connected; readonly body: Connected }
   | { readonly name: typeof EVENT.orderCreated; readonly body: OrderCreated }
   | { readonly name: typeof EVENT.orderStatus; readonly body: OrderStatusChanged }
   | { readonly name: typeof EVENT.announcement; readonly body: string }
-  | { readonly name: typeof EVENT.reset; readonly body: { readonly reason: string } };
+  | { readonly name: typeof EVENT.reset; readonly body: { readonly reason: string } }
+  | { readonly name: typeof EVENT.metrics; readonly body: Metrics };
 
 /** Every event carries one line of JSON, except announcements, which are plain text. */
 export const parseEvent = (name: EventName, data: string): StreamEvent =>

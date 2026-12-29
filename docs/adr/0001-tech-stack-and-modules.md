@@ -7,6 +7,7 @@ Kabul edildi (2026-12-17). 2026-12-22'de `reset` ölçütü değişti ve sürüm
 Aynı gün Redis kesintisinde dönen yanıt ve siparişin yeniden denemesi yazıldı.
 2026-12-28'de sipariş listesi ve sayaçlar Redis'e taşındı. Aynı gün imaj, compose ve Nginx kararları ile
 arayüzün yeniden bağlanma kuralları eklendi.
+2026-12-29'da sipariş akışının bitişi ve gizli sekmenin kapattığı akışlar eklendi.
 
 ## Bağlam
 `server-sent-events`, Spring WebFlux ile Server-Sent Events'i (SSE) uçtan uca gösteren bir rehber projesidir.
@@ -171,6 +172,12 @@ graph TD
   eksik yoktur ve eski `order-created` olayları, yeni listeden düşmüş siparişleri geri getirirdi.
 - Yükleme sürerken gelen olaylar saklanır ve listenin üzerine yeniden uygulanır, yoksa arada değişen siparişler eski
   durumda kalırdı.
+- Sayfa `DELIVERED` olayından sonra sipariş akışını kendisi kapatır, yoksa tarayıcı biten yanıtı kopma sayıp yeniden
+  bağlanırdı. `EventSource` `204` ile `503`'ü ayırt ettirmez. Sipariş akışı reddedilince sayfa aynı adresi `fetch` ile
+  bir kez sorar: `204` gelirse akış bitmiştir, başka bir yanıtta yeniden denemeyi sürdürür.
+- HTTP/1.1'de tarayıcı origin başına altı bağlantı açar. Bu yüzden yalnızca seçili siparişin akışı açıktır ve gizli
+  sekme aktivite dışındaki akışları kapatır. Sekme görünür olunca sipariş akışı son kimlikten devam eder. Görünür bir
+  sekme üç bağlantı kullanır; aynı anda görünen iki pencere sınırı doldurur ve sonraki istekler bekler.
 - Tema renkleri CSS `light-dark()` ile tek yerde tanımlıdır. CSP `index.html` içindeki `<meta>` etiketiyle verilir.
 - `EventSource` ham satırları ve yorumları dışarı vermez. Ham görünüm bu yüzden `fetch` + `ReadableStream` ile ayrı
   bir bağlantı açar ve satırları küçük bir ayrıştırıcıdan (`sse-parser.ts`) geçirir. Bu bağlantının kendi
