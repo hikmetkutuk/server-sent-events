@@ -1,4 +1,4 @@
-import { describeConnection } from "../describe";
+import { describeConnection, linkOf, type Link } from "../describe";
 import type { ConnectionState, Phase } from "../resilient-stream";
 import { byId, setText } from "./dom";
 
@@ -11,6 +11,8 @@ const LINK_STATES: Record<Phase, string> = {
   lost: "connecting",
   refused: "closed",
 };
+
+const LINK_NOTES: Record<Link, string> = { live: "connected", wanted: "requested", idle: "" };
 
 /** Shows the path from the browser to the instance, and the numbers behind it. */
 export class ConnectionView {
@@ -33,16 +35,17 @@ export class ConnectionView {
     setText(this.#lastId, state.lastEventId || "none yet");
     setText(this.#reconnects, String(state.reconnects));
     setText(this.#replayed, String(state.replayed));
-    this.#renderPath(state.instance);
+    this.#renderPath(state);
   }
 
-  #renderPath(instance: string | undefined): void {
+  #renderPath(state: ConnectionState): void {
+    const { instance } = state;
     const branches = [...this.#branches.querySelectorAll<HTMLElement>("[data-instance]")];
     for (const branch of branches) {
-      const live = branch.dataset["instance"] === instance;
-      branch.dataset["link"] = live ? "live" : "idle";
+      const link = linkOf(branch.dataset["instance"], state);
+      branch.dataset["link"] = link;
       const note = branch.querySelector<HTMLElement>(".branch-note");
-      if (note) setText(note, live ? "connected" : "");
+      if (note) setText(note, LINK_NOTES[link]);
     }
     if (instance === undefined) return;
     // Started without Compose, there is one instance with another name and no proxy.

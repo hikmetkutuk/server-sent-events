@@ -11,8 +11,14 @@ const selectedProduct = (form: HTMLFormElement): string => {
   return product;
 };
 
-/** Places orders. The list itself changes through the activity stream, like in every other tab. */
-export const bindOrderForm = (onPlaced: (order: Order) => void): void => {
+/**
+ * Places orders through the chosen instance. The list itself changes through the activity stream,
+ * like in every other tab.
+ */
+export const bindOrderForm = (
+  publisher: () => string | undefined,
+  onPlaced: (order: Order) => void,
+): void => {
   const form = byId("order-form") as HTMLFormElement;
   const output = byId("quantity");
   const error = byId("order-error");
@@ -27,7 +33,7 @@ export const bindOrderForm = (onPlaced: (order: Order) => void): void => {
     const product = selectedProduct(form);
     setText(error, "");
     try {
-      onPlaced(await placeOrder(product, quantity));
+      onPlaced(await placeOrder(product, quantity, publisher()));
     } catch {
       setText(error, FAILED);
     }

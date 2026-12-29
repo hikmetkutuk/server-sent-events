@@ -1,20 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fetchOrders, isFinished, placeOrder } from "../src/orders-api";
+import { answerWith, stubFetch, type Fetch } from "./fake-fetch";
 import { order } from "./orders";
 
 const ITEM = "Keyboard";
 const EVENTS_URL = "/api/orders/a/events";
-
-type Fetch = (url: string, init: RequestInit) => Promise<Response>;
-
-const stubFetch = (answer: Fetch) => {
-  const fetch = vi.fn<Fetch>(answer);
-  vi.stubGlobal("fetch", fetch);
-  return fetch;
-};
-
-const answerWith = (status: number, body: string | null = null) =>
-  stubFetch(() => Promise.resolve(new Response(body, { status })));
 
 /** Never answers, but gives up on the signal like the real fetch. */
 const neverAnswer: Fetch = (_url, { signal }) =>
@@ -35,6 +25,15 @@ afterEach(() => {
 });
 
 describe("the order list", () => {
+  it.each([
+    [undefined, "/api/orders"],
+    ["app2", "/api/orders?instance=app2"],
+  ])("comes from the instance %s", async (instance, url) => {
+    const fetch = answerWith(200, JSON.stringify([order("a")]));
+    await expect(fetchOrders(instance)).resolves.toEqual([order("a")]);
+    expect(fetch.mock.calls[0]?.[0]).toBe(url);
+  });
+
   it("fails on an error status", async () => {
     answerWith(503, "{}");
     await expect(fetchOrders()).rejects.toThrow("503");
@@ -58,6 +57,12 @@ describe("placing an order", () => {
     expect(url).toBe("/api/orders");
     expect(init?.method).toBe("POST");
     expect(init?.body).toBe('{"item":"Keyboard","quantity":2}');
+  });
+
+  it("goes through the chosen instance", async () => {
+    const fetch = answerWith(201, JSON.stringify(order("a")));
+    await placeOrder(ITEM, 1, "app2");
+    expect(fetch.mock.calls[0]?.[0]).toBe("/api/orders?instance=app2");
   });
 
   it("fails on an error status", async () => {

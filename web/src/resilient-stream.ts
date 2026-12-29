@@ -1,5 +1,6 @@
 import { Backoff } from "./backoff";
-import { EVENT, parseEvent, type EventName, type StreamEvent } from "./protocol";
+import { EVENT, parseEvent, type Connected, type EventName, type StreamEvent } from "./protocol";
+import { withQuery, type Query } from "./request";
 
 /** The `retry` value the server sends. EventSource obeys it, but does not tell the page. */
 export const BROWSER_RETRY_MS = 3000;
@@ -25,16 +26,15 @@ export interface ConnectionState {
   readonly readyState: number;
   /** The instance that serves the connection, while there is one. */
   readonly instance: string | undefined;
+  readonly connectionId: string | undefined;
+  /** The instance that was asked for. Another one answers while it is stopped. */
+  readonly wanted: string | undefined;
   readonly lastEventId: string;
   readonly reconnects: number;
   readonly replayed: number;
   /** When the next attempt starts, in epoch milliseconds. */
   readonly retryAt: number;
 }
-
-/** A new EventSource cannot send the Last-Event-ID header, so the id travels in the URL. */
-export const withLastEventId = (path: string, id: string): string =>
-  id === "" ? path : `${path}?${new URLSearchParams({ lastEventId: id })}`;
 
 /** The part of EventSource used here, so that tests can replace it. */
 export interface Source {
@@ -59,9 +59,10 @@ export class ResilientStream {
   readonly #listener: StreamListener;
   readonly #connect: (url: string) => Source;
   readonly #backoff = new Backoff();
+  #query: Query;
   #source: Source;
   #phase: Phase = PHASE.connecting;
-  #instance: string | undefined;
+  #connected: Connected | undefined;
   #lastEventId = "";
   #idInUrl = false;
   #connections = 0;
@@ -72,10 +73,12 @@ export class ResilientStream {
 
   constructor(
     path: string,
+    query: Query,
     listener: StreamListener,
     connect: (url: string) => Source = (url) => new EventSource(url),
   ) {
     this.#path = path;
+    this.#query = query;
     this.#listener = listener;
     this.#connect = connect;
     this.#source = this.#open();
@@ -85,7 +88,9 @@ export class ResilientStream {
     return {
       phase: this.#phase,
       readyState: this.#source.readyState,
-      instance: this.#instance,
+      instance: this.#connected?.instance,
+      connectionId: this.#connected?.connectionId,
+      wanted: this.#query["instance"],
       lastEventId: this.#lastEventId,
       reconnects: Math.max(0, this.#connections - 1),
       replayed: this.#replayed,
@@ -93,12 +98,30 @@ export class ResilientStream {
     };
   }
 
+  /**
+   * What the next connection asks for. A new EventSource cannot send the Last-Event-ID header, so
+   * the id travels in the URL.
+   */
+  get url(): string {
+    const id = this.#lastEventId;
+    return withQuery(this.#path, id === "" ? this.#query : { ...this.#query, lastEventId: id });
+  }
+
+  /** Continues after the last event on a new connection. Does nothing if the query is the same. */
+  use(query: Query): void {
+    if (withQuery("", query) === withQuery("", this.#query)) return;
+    this.#query = query;
+    // Earlier refusals say nothing about the new address, even if it is only opened by `resume`.
+    this.#backoff.reset();
+    if (this.#paused) return;
+    this.#disconnect();
+    this.#reopen();
+  }
+
   /** Closes the connection until `resume`. The server is not told, it just sees the client leave. */
   pause(): void {
     this.#paused = true;
-    clearTimeout(this.#retry);
-    this.#source.close();
-    this.#instance = undefined;
+    this.#disconnect();
     this.#phase = PHASE.connecting;
   }
 
@@ -109,9 +132,15 @@ export class ResilientStream {
     this.#reopen();
   }
 
+  #disconnect(): void {
+    clearTimeout(this.#retry);
+    this.#source.close();
+    this.#connected = undefined;
+  }
+
   #open(): Source {
     this.#idInUrl = this.#lastEventId !== "";
-    const source = this.#connect(withLastEventId(this.#path, this.#lastEventId));
+    const source = this.#connect(this.url);
     for (const name of Object.values(EVENT)) {
       source.addEventListener(name, (message) => this.#receive(name, message));
     }
@@ -126,7 +155,7 @@ export class ResilientStream {
       this.#backoff.reset();
       this.#connections += 1;
       this.#replayed += event.body.replayed;
-      this.#instance = event.body.instance;
+      this.#connected = event.body;
       this.#moveTo(PHASE.live);
     }
     this.#listener.onEvent(event, message.lastEventId);
@@ -153,7 +182,7 @@ export class ResilientStream {
   }
 
   #fail(): void {
-    this.#instance = undefined;
+    this.#connected = undefined;
     if (this.#source.readyState === CLOSED) {
       const delay = this.#backoff.next();
       this.#retryAt = Date.now() + delay;

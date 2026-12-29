@@ -17,9 +17,9 @@ export const created = (orderId: string): StreamEvent => ({
   body: { orderId, item: ITEM, quantity: 1, at: AT, publishedBy: INSTANCE },
 });
 
-export const connected = (replayed = 0): StreamEvent => ({
+export const connected = (replayed = 0, instance = INSTANCE): StreamEvent => ({
   name: EVENT.connected,
-  body: { instance: INSTANCE, connectionId: "c-1", replayed },
+  body: { instance, connectionId: "c-1", replayed },
 });
 
 export const reset: StreamEvent = { name: EVENT.reset, body: { reason: "unknown-event-id" } };

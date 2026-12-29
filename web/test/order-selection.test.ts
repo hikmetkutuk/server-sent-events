@@ -16,6 +16,9 @@ const start = () => {
       resume: () => {
         calls.push(`resume ${orderId}`);
       },
+      use: ({ instance }) => {
+        calls.push(`move ${orderId} to ${instance}`);
+      },
     };
   });
   return { calls, selection };
@@ -61,4 +64,12 @@ it("keeps an order that is selected in a hidden tab paused until the tab is back
   selection.resume();
   selection.select("b");
   expect(calls).toEqual([OPEN_A, "pause a", "resume a", "close a", "open b"]);
+});
+
+it("moves only the selected order to another instance", () => {
+  const { calls, selection } = start();
+  selection.use({ instance: "app1" });
+  selection.select("a");
+  selection.use({ instance: "app2" });
+  expect(calls).toEqual([OPEN_A, "move a to app2"]);
 });

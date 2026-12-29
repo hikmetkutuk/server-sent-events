@@ -132,10 +132,88 @@
                 ><input type="radio" name="stream" value="dashboard" /><span>Dashboard</span></label
               >
             </fieldset>
+            <fieldset class="segments" id="view-picker">
+              <legend class="sr">View</legend>
+              <label
+                ><input type="radio" name="view" value="events" checked /><span>Events</span></label
+              >
+              <label><input type="radio" name="view" value="raw" /><span>Raw</span></label>
+            </fieldset>
           </div>
-          <p class="endpoint"><code id="endpoint"></code></p>
+          <p class="endpoint"><code id="endpoint"></code> <span id="stream-note"></span></p>
           <div class="log" id="log" role="log" aria-live="off" aria-label="Stream contents"></div>
           <button type="button" id="jump" class="jump" hidden>Jump to latest</button>
+        </section>
+
+        <section class="lab" aria-labelledby="lab-title">
+          <h2 id="lab-title">Experiments</h2>
+
+          <div class="group">
+            <h3>Break the connection</h3>
+            <button type="button" id="drop">Drop from the server</button>
+            <p class="hint">The browser reconnects after 3 s and asks for what it missed.</p>
+            <p class="form-error" id="drop-error" role="alert"></p>
+          </div>
+
+          <div class="group">
+            <h3>Flood a slow client</h3>
+            <label class="switch"
+              ><input type="checkbox" id="slow" /><span>Slow client (10 events/s)</span></label
+            >
+            <div class="pair">
+              <button type="button" data-burst="300">Send 300</button>
+              <button type="button" data-burst="1000">Send 1000</button>
+            </div>
+            <p class="hint" id="burst-hint"></p>
+            <p class="form-error" id="burst-error" role="alert"></p>
+          </div>
+
+          <div class="group">
+            <h3>Choose instances</h3>
+            <fieldset id="listen-picker">
+              <legend>Listen on</legend>
+              <div class="segments wide">
+                <label
+                  ><input type="radio" name="listen" value="auto" checked /><span>Auto</span></label
+                >
+                <label><input type="radio" name="listen" value="app1" /><span>app1</span></label>
+                <label><input type="radio" name="listen" value="app2" /><span>app2</span></label>
+              </div>
+            </fieldset>
+            <fieldset id="publish-picker">
+              <legend>Publish through</legend>
+              <div class="segments wide">
+                <label
+                  ><input type="radio" name="publish" value="auto" checked /><span
+                    >Auto</span
+                  ></label
+                >
+                <label><input type="radio" name="publish" value="app1" /><span>app1</span></label>
+                <label><input type="radio" name="publish" value="app2" /><span>app2</span></label>
+              </div>
+            </fieldset>
+          </div>
+
+          <div class="group">
+            <h3>Publish more</h3>
+            <button type="button" id="announce">Send announcement</button>
+            <fieldset>
+              <legend>Automatic orders on app1</legend>
+              <div class="pair">
+                <button type="button" data-auto="app1" data-enabled="true">Start</button>
+                <button type="button" data-auto="app1" data-enabled="false">Stop</button>
+              </div>
+            </fieldset>
+            <fieldset>
+              <legend>Automatic orders on app2</legend>
+              <div class="pair">
+                <button type="button" data-auto="app2" data-enabled="true">Start</button>
+                <button type="button" data-auto="app2" data-enabled="false">Stop</button>
+              </div>
+            </fieldset>
+            <p class="hint"><output id="auto-state"></output></p>
+            <p class="form-error" id="publish-error" role="alert"></p>
+          </div>
         </section>
       </div>
 

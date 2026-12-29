@@ -1,6 +1,5 @@
 import { Backoff } from "./backoff";
 import type { Order, OrderBook } from "./order-book";
-import { fetchOrders } from "./orders-api";
 import { EVENT, type StreamEvent } from "./protocol";
 
 export interface LoadListener {
@@ -16,20 +15,24 @@ export interface LoadListener {
 const needsList = (event: StreamEvent): boolean =>
   event.name === EVENT.reset || (event.name === EVENT.connected && event.body.replayed === 0);
 
+/** Undefined leaves the choice of the instance to Nginx. */
+export type FetchList = (instance: string | undefined) => Promise<Order[]>;
+
 /** Loads the order list into the book and keeps trying until it succeeds. */
 export class OrderLoader {
   readonly #book: OrderBook;
   readonly #listener: LoadListener;
-  readonly #fetch: () => Promise<Order[]>;
+  readonly #fetch: FetchList;
   readonly #backoff = new Backoff();
   #retry: ReturnType<typeof setTimeout> | undefined;
   #latest = 0;
+  /**
+   * The instance whose events change the list, which is not always the chosen one. Kept while the
+   * connection is broken, because a retry may start then.
+   */
+  #instance: string | undefined;
 
-  constructor(
-    book: OrderBook,
-    listener: LoadListener,
-    fetchList: () => Promise<Order[]> = fetchOrders,
-  ) {
+  constructor(book: OrderBook, listener: LoadListener, fetchList: FetchList) {
     this.#book = book;
     this.#listener = listener;
     this.#fetch = fetchList;
@@ -37,6 +40,7 @@ export class OrderLoader {
 
   /** Loading starts first, so that the book keeps the event for the new list as well. */
   receive(event: StreamEvent): void {
+    if (event.name === EVENT.connected) this.#instance = event.body.instance;
     if (needsList(event)) void this.load();
     this.#book.apply(event);
   }
@@ -48,7 +52,7 @@ export class OrderLoader {
     const attempt = this.#latest;
     this.#book.startLoading();
     try {
-      const orders = await this.#fetch();
+      const orders = await this.#fetch(this.#instance);
       if (attempt !== this.#latest) return;
       this.#book.finishLoading(orders);
       this.#backoff.reset();

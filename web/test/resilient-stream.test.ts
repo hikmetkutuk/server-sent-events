@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EVENT, type StreamEvent } from "../src/protocol";
+import type { Query } from "../src/request";
 import { BROWSER_RETRY_MS, PHASE, ResilientStream, type Phase } from "../src/resilient-stream";
 import { CLOSED, CONNECTING, fakeSources } from "./fake-source";
 
@@ -8,12 +9,13 @@ const FIRST_ID = "100-0";
 const NEXT_ID = "101-0";
 const RESET_DATA = '{"reason":"unknown-event-id"}';
 
-const start = () => {
+const start = (query: Query = {}) => {
   const { sources, connect, latest } = fakeSources();
   const phases: Phase[] = [];
   const events: StreamEvent[] = [];
   const stream = new ResilientStream(
     PATH,
+    query,
     { onEvent: (event) => events.push(event), onPhase: ({ phase }) => phases.push(phase) },
     connect,
   );
@@ -195,4 +197,87 @@ describe("a paused stream", () => {
     stream.resume();
     expect(sources).toHaveLength(2);
   });
+});
+
+describe("a stream with another query", () => {
+  const APP1 = { instance: "app1" };
+  const APP2 = { instance: "app2" };
+
+  it("sends the query, and the last id with it when it has to connect again", () => {
+    const { latest } = start(APP1);
+    expect(latest().url).toBe(`${PATH}?instance=app1`);
+    latest().connected(FIRST_ID);
+    latest().fail(CLOSED);
+    vi.advanceTimersByTime(1000);
+    expect(latest().url).toBe(`${PATH}?instance=app1&lastEventId=${FIRST_ID}`);
+  });
+
+  it("closes the old connection and continues after the last event", () => {
+    const { stream, sources, latest } = start();
+    const old = latest();
+    old.connected(FIRST_ID);
+    stream.use(APP2);
+    expect(old.readyState).toBe(CLOSED);
+    expect(sources).toHaveLength(2);
+    expect(latest().url).toBe(`${PATH}?instance=app2&lastEventId=${FIRST_ID}`);
+    expect(stream.state).toMatchObject({
+      phase: PHASE.connecting,
+      instance: undefined,
+      connectionId: undefined,
+      wanted: "app2",
+    });
+  });
+
+  it("keeps its connection when nothing changes", () => {
+    const { stream, sources } = start(APP1);
+    stream.use({ ...APP1 });
+    expect(sources).toHaveLength(1);
+  });
+
+  it("does not also come back through a retry that was waiting", () => {
+    const { stream, sources, latest } = start();
+    latest().fail(CLOSED);
+    stream.use(APP2);
+    vi.advanceTimersByTime(60_000);
+    expect(sources).toHaveLength(2);
+  });
+
+  it("starts over with the shortest wait", () => {
+    const { stream, latest } = start();
+    latest().fail(CLOSED);
+    vi.advanceTimersByTime(1000);
+    latest().fail(CLOSED);
+    stream.use(APP2);
+    latest().fail(CLOSED);
+    expect(stream.state.retryAt).toBe(Date.now() + 1000);
+  });
+
+  it("starts over with the shortest wait after a pause as well", () => {
+    const { stream, latest } = start();
+    latest().fail(CLOSED);
+    vi.advanceTimersByTime(1000);
+    latest().fail(CLOSED);
+    stream.pause();
+    stream.use(APP2);
+    stream.resume();
+    latest().fail(CLOSED);
+    expect(stream.state.retryAt).toBe(Date.now() + 1000);
+  });
+
+  it("waits for resume while paused", () => {
+    const { stream, sources, latest } = start();
+    stream.pause();
+    stream.use(APP2);
+    expect(sources).toHaveLength(1);
+    stream.resume();
+    expect(latest().url).toBe(`${PATH}?instance=app2`);
+  });
+});
+
+it("knows its connection only while there is one", () => {
+  const { stream, latest } = start();
+  latest().connected(FIRST_ID);
+  expect(stream.state.connectionId).toBe("c-1");
+  latest().fail(CONNECTING);
+  expect(stream.state.connectionId).toBeUndefined();
 });

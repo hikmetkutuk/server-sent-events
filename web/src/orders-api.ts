@@ -1,25 +1,26 @@
 import type { Order } from "./order-book";
+import { HttpError, instanceQuery, post, timeLimit, withQuery } from "./request";
 
 const ORDERS_PATH = "/api/orders";
-const TIMEOUT_MS = 10_000;
 const NO_CONTENT = 204;
 
 export const orderEventsPath = (orderId: string): string => `${ORDERS_PATH}/${orderId}/events`;
 
-export const fetchOrders = async (): Promise<Order[]> => {
-  const response = await fetch(ORDERS_PATH, { signal: AbortSignal.timeout(TIMEOUT_MS) });
-  if (!response.ok) throw new Error(`GET ${ORDERS_PATH} answered ${response.status}`);
+/** With the memory store, every instance lists only its own orders. */
+export const fetchOrders = async (instance?: string): Promise<Order[]> => {
+  const url = withQuery(ORDERS_PATH, instanceQuery(instance));
+  const response = await fetch(url, { signal: timeLimit() });
+  if (!response.ok) throw new HttpError(`GET ${url}`, response.status);
   return (await response.json()) as Order[];
 };
 
-export const placeOrder = async (item: string, quantity: number): Promise<Order> => {
-  const response = await fetch(ORDERS_PATH, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ item, quantity }),
-    signal: AbortSignal.timeout(TIMEOUT_MS),
-  });
-  if (!response.ok) throw new Error(`POST ${ORDERS_PATH} answered ${response.status}`);
+export const placeOrder = async (
+  item: string,
+  quantity: number,
+  instance?: string,
+): Promise<Order> => {
+  const url = withQuery(ORDERS_PATH, instanceQuery(instance));
+  const response = await post(url, { item, quantity });
   return (await response.json()) as Order;
 };
 
@@ -29,7 +30,7 @@ export const placeOrder = async (item: string, quantity: number): Promise<Order>
  */
 export const isFinished = async (url: string): Promise<boolean> => {
   const request = new AbortController();
-  const signal = AbortSignal.any([request.signal, AbortSignal.timeout(TIMEOUT_MS)]);
+  const signal = AbortSignal.any([request.signal, timeLimit()]);
   try {
     return (await fetch(url, { signal })).status === NO_CONTENT;
   } catch {

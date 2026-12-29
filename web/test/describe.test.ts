@@ -1,22 +1,30 @@
 import { describe, expect, it } from "vitest";
 import {
+  describeAutoOrders,
   describeConnection,
+  describeFailure,
   describeMetricsState,
+  LINK,
+  linkOf,
   noteForEvent,
   noteForOrderEvent,
   noteForPhase,
+  noteForRawEnd,
 } from "../src/describe";
 import { EVENT } from "../src/protocol";
+import { HttpError } from "../src/request";
 import { PHASE, type ConnectionState, type Phase } from "../src/resilient-stream";
 import { endpointOf } from "../src/streams";
 import { connected, reset } from "./orders";
 
 const NOW = 50_000;
 
-const state = (phase: Phase, retryAt = 0): ConnectionState => ({
+const state = (phase: Phase, retryAt = 0, wanted?: string): ConnectionState => ({
   phase,
   readyState: 0,
   instance: phase === PHASE.live ? "app2" : undefined,
+  connectionId: undefined,
+  wanted,
   lastEventId: "",
   reconnects: 0,
   replayed: 0,
@@ -26,6 +34,12 @@ const state = (phase: Phase, retryAt = 0): ConnectionState => ({
 describe("the headline", () => {
   it("names the instance", () => {
     expect(describeConnection(state(PHASE.live), NOW).headline).toBe("Live on app2");
+    expect(describeConnection(state(PHASE.live, 0, "app2"), NOW).headline).toBe("Live on app2");
+  });
+
+  it("says when another instance than the chosen one answered", () => {
+    const { headline } = describeConnection(state(PHASE.live, 0, "app1"), NOW);
+    expect(headline).toBe("Live on app2, although app1 was requested");
   });
 
   it("stays the same while the countdown runs", () => {
@@ -83,7 +97,46 @@ it("keeps calling the counters old until the stream is live again", () => {
 });
 
 it("shows the request of the chosen stream", () => {
-  expect(endpointOf("activity", undefined)).toBe("GET /api/stream/activity");
-  expect(endpointOf("order", undefined)).toBe("GET /api/orders/{id}/events");
-  expect(endpointOf("order", "0123456789")).toBe("GET /api/orders/01234567/events");
+  expect(endpointOf("activity", undefined, {})).toBe("GET /api/stream/activity");
+  expect(endpointOf("order", undefined, {})).toBe("GET /api/orders/{id}/events");
+  expect(endpointOf("order", "0123456789", {})).toBe("GET /api/orders/01234567/events");
+});
+
+it("says why an experiment failed", () => {
+  const failure = (status: number) => new HttpError("POST /api/lab/burst", status);
+  expect(describeFailure(failure(404))).toContain("demo profile");
+  expect(describeFailure(failure(404), "gone")).toBe("gone");
+  expect(describeFailure(failure(503), "gone")).toContain("Redis");
+  expect(describeFailure(failure(502), "gone")).toContain("cannot reach the instance");
+  expect(describeFailure(failure(504), "gone")).toContain("cannot reach the instance");
+  expect(describeFailure(failure(500))).toBe("The server answered 500.");
+  expect(describeFailure(new TypeError("network"))).toBe("No answer from the server.");
+});
+
+it("says how the raw view ended and that it stays closed", () => {
+  const text = noteForRawEnd({ kind: "refused", status: 204 }).text;
+  expect(text).toContain("answered 204");
+  expect(text).toContain("does not reconnect");
+});
+
+it("says what was asked of the automatic orders", () => {
+  expect(describeAutoOrders(true, "app1")).toBe("Automatic orders on app1 are on.");
+  expect(describeAutoOrders(false, "app2")).toBe("Automatic orders on app2 are off.");
+});
+
+describe("the path to an instance", () => {
+  it("is live where the connection is, whichever instance was chosen", () => {
+    expect(linkOf("app2", { instance: "app2", wanted: "app2" })).toBe(LINK.live);
+    expect(linkOf("app2", { instance: "app2", wanted: "app1" })).toBe(LINK.live);
+  });
+
+  it("is wanted while the chosen instance does not serve it", () => {
+    expect(linkOf("app1", { instance: "app2", wanted: "app1" })).toBe(LINK.wanted);
+    expect(linkOf("app1", { instance: undefined, wanted: "app1" })).toBe(LINK.wanted);
+  });
+
+  it("is idle otherwise", () => {
+    expect(linkOf("app1", { instance: "app2", wanted: undefined })).toBe(LINK.idle);
+    expect(linkOf("app1", { instance: undefined, wanted: undefined })).toBe(LINK.idle);
+  });
 });

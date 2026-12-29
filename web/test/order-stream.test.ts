@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OrderStream } from "../src/order-stream";
-import { EVENT, type OrderStatus } from "../src/protocol";
+import { EVENT, LAST_STATUS, type OrderStatus } from "../src/protocol";
 import type { ConnectionState } from "../src/resilient-stream";
 import { CLOSED, fakeSources } from "./fake-source";
 
@@ -16,7 +16,7 @@ const start = (finished: () => Promise<boolean> = () => Promise.resolve(false)) 
     onPhase: vi.fn<(state: ConnectionState) => void>(),
     onEnd: vi.fn(),
   };
-  const stream = new OrderStream("a", listener, fake.connect, isFinished);
+  const stream = new OrderStream("a", {}, listener, fake.connect, isFinished);
   const send = (status: OrderStatus): void =>
     fake
       .latest()
@@ -51,7 +51,7 @@ it("stays open while the order is on its way", () => {
 describe("a delivered order", () => {
   it("closes the stream after its last event", () => {
     const { latest, listener, send } = start();
-    send("DELIVERED");
+    send(LAST_STATUS);
     expect(listener.onEvent).toHaveBeenCalledOnce();
     expect(listener.onEnd).toHaveBeenCalledExactlyOnceWith("delivered");
     expect(latest().readyState).toBe(CLOSED);
@@ -59,7 +59,7 @@ describe("a delivered order", () => {
 
   it("is neither paused nor opened again", () => {
     const { sources, send, stream } = start();
-    send("DELIVERED");
+    send(LAST_STATUS);
     expect(stream.pause()).toBe(false);
     stream.resume();
     expect(sources).toHaveLength(1);
@@ -105,6 +105,18 @@ describe("a refused connection", () => {
     expect(phases()).toEqual(["connecting"]);
   });
 
+  it("ends the stream once, even if two questions were on their way", async () => {
+    const answers: ((finished: boolean) => void)[] = [];
+    const { latest, listener } = start(() => new Promise((resolve) => answers.push(resolve)));
+    latest().fail(CLOSED);
+    await vi.advanceTimersByTimeAsync(1000);
+    latest().fail(CLOSED);
+    expect(answers).toHaveLength(2);
+    for (const finish of answers) finish(true);
+    await answer();
+    expect(listener.onEnd).toHaveBeenCalledOnce();
+  });
+
   it("is not reported after the page closed the stream", async () => {
     const { latest, listener, phases, stream } = start(() => Promise.resolve(true));
     latest().fail(CLOSED);
@@ -122,4 +134,77 @@ it("continues after the last event when a hidden tab is back", () => {
   expect(latest().readyState).toBe(CLOSED);
   stream.resume();
   expect(latest().url).toBe(`${PATH}?lastEventId=${FIRST_ID}`);
+});
+
+describe("choosing another instance", () => {
+  const APP2 = { instance: "app2" };
+
+  it("continues after the last event there", () => {
+    const { latest, send, stream } = start();
+    send(ON_ITS_WAY);
+    stream.use(APP2);
+    expect(latest().url).toBe(`${PATH}?instance=app2&lastEventId=${FIRST_ID}`);
+  });
+
+  it("leaves a finished stream closed", () => {
+    const { send, sources, stream } = start();
+    send(LAST_STATUS);
+    stream.use(APP2);
+    expect(sources).toHaveLength(1);
+  });
+
+  describe("after the server had nothing left", () => {
+    const endOnApp2 = async () => {
+      const started = start(() => Promise.resolve(true));
+      started.send(ON_ITS_WAY);
+      started.stream.use(APP2);
+      started.latest().fail(CLOSED);
+      await answer();
+      expect(started.listener.onEnd).toHaveBeenCalledExactlyOnceWith("nothing-left");
+      expect(started.sources).toHaveLength(2);
+      return started;
+    };
+
+    it("asks the other instance, which may know the order", async () => {
+      const { latest, sources, stream } = await endOnApp2();
+      stream.use({});
+      expect(sources).toHaveLength(3);
+      expect(latest().url).toBe(`${PATH}?lastEventId=${FIRST_ID}`);
+      expect(latest().readyState).not.toBe(CLOSED);
+    });
+
+    it("stays closed while the choice is the same", async () => {
+      const { sources, stream } = await endOnApp2();
+      stream.use({ ...APP2 });
+      stream.resume();
+      expect(sources).toHaveLength(2);
+    });
+
+    it("waits for a hidden tab to be back", async () => {
+      const { sources, stream } = await endOnApp2();
+      expect(stream.pause()).toBe(false);
+      stream.use({});
+      expect(sources).toHaveLength(2);
+      stream.resume();
+      expect(sources).toHaveLength(3);
+    });
+
+    it("stays closed when another order was selected", async () => {
+      const { sources, stream } = await endOnApp2();
+      stream.close();
+      stream.use({});
+      stream.resume();
+      expect(sources).toHaveLength(2);
+    });
+  });
+
+  it("makes an answer about the old instance worthless", async () => {
+    const { latest, listener, sources, stream } = start(() => Promise.resolve(true));
+    latest().fail(CLOSED);
+    stream.use(APP2);
+    await answer();
+    expect(listener.onEnd).not.toHaveBeenCalled();
+    expect(sources).toHaveLength(2);
+    expect(latest().readyState).not.toBe(CLOSED);
+  });
 });

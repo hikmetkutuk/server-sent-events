@@ -11,6 +11,7 @@ readonly ORDER_TIMEOUT=30
 # A stopped instance has to start and Nginx has to notice it.
 readonly RESTART_TIMEOUT=60
 readonly POLLS_PER_SECOND=5
+readonly STREAM_RETRIES=3
 
 usage() {
   cat <<'USAGE'
@@ -135,10 +136,13 @@ wait_for() {
 }
 
 # start_listener <instance> <file>: writes the activity stream to the file in the background.
+# Retries a 502 or 504 like the page does. Nginx answers one if the DNS entry of a stopped instance
+# disappears while it is still trying to connect there.
 start_listener() {
   local target
   target="$(url /api/stream/activity "$1")"
-  curl --silent --show-error --no-buffer --connect-timeout "$CONNECT_TIMEOUT" \
+  curl --silent --show-error --fail --no-buffer --connect-timeout "$CONNECT_TIMEOUT" \
+    --retry "$STREAM_RETRIES" --retry-delay 1 \
     --max-time "$ORDER_TIMEOUT" "$target" >"$2" &
   listener=$!
 }
@@ -176,6 +180,18 @@ wait_until_back() {
   fail "$instance did not answer again within $RESTART_TIMEOUT s"
 }
 
+# check_no_backup <instance>: automatic orders of a stopped instance are not switched on the other.
+check_no_backup() {
+  local instance="$1" status
+  # Switches off, so that a request that reaches the other instance by mistake starts nothing.
+  status="$(curl --silent --output /dev/null --write-out '%{http_code}' \
+    --max-time "$REQUEST_TIMEOUT" --header "Content-Type: application/json" \
+    --data '{"enabled":false}' "$(url /api/lab/auto-traffic "$instance")")" || true
+  [[ "$status" == 502 || "$status" == 504 ]] ||
+    fail "expected 502 or 504 for the automatic orders of the stopped $instance, got $status"
+  echo "ok  automatic orders of the stopped $instance are not switched on the other instance"
+}
+
 # check_failover <instance> <backup>: a client that chooses a stopped instance gets the backup.
 check_failover() {
   local instance="$1" backup="$2" stream="$smoke_dir/failover-$1"
@@ -184,6 +200,7 @@ check_failover() {
   start_listener "$instance" "$stream"
   wait_for "$stream" "\"instance\":\"$backup\""
   stop_listener
+  check_no_backup "$instance"
   docker compose start "$instance"
   wait_until_back "$instance"
   stopped_instance=""

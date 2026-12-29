@@ -7,7 +7,7 @@ Kabul edildi (2026-12-17). 2026-12-22'de `reset` ölçütü değişti ve sürüm
 Aynı gün Redis kesintisinde dönen yanıt ve siparişin yeniden denemesi yazıldı.
 2026-12-28'de sipariş listesi ve sayaçlar Redis'e taşındı. Aynı gün imaj, compose ve Nginx kararları ile
 arayüzün yeniden bağlanma kuralları eklendi.
-2026-12-29'da sipariş akışının bitişi ve gizli sekmenin kapattığı akışlar eklendi.
+2026-12-29'da sipariş akışının bitişi, gizli sekmenin kapattığı akışlar, deney paneli ve ham görünümün kuralları eklendi.
 
 ## Bağlam
 `server-sent-events`, Spring WebFlux ile Server-Sent Events'i (SSE) uçtan uca gösteren bir rehber projesidir.
@@ -145,11 +145,16 @@ graph TD
   instance'ın olay paylaşmadığı durumu gösterir.
 - Instance `?instance=app1|app2` ile seçilir, çünkü `EventSource` başlık gönderemez. Diğer instance yedektir. Seçilen
   durmuşsa istemci `502` yerine diğerine bağlanır ve hangisine bağlandığını `connected` olayından öğrenir.
+- `/api/lab/auto-traffic` bunun istisnasıdır, yedeği yoktur. Otomatik sipariş ayarı tek bir instance'ın belleğindedir.
+  Yedek, isteği kendi ayarına uygulayıp `204` dönerdi. Seçilen instance durmuşsa istek `502` ya da `504` alır ve sayfa
+  hata gösterir.
 - Yeniden başlayan container başka bir IP alabilir. Nginx adları bu yüzden Docker'ın DNS'inden 5 sn'de bir yeniden
   çözer (`resolve`).
 - Durdurulan container bağlantıyı reddetmez, adresi yanıt vermez. Bağlantı zaman aşımı bu nedenle 250 ms'dir. 1 sn iken
-  6 durdurmanın 1'inde bir istek `504` aldı, 250 ms ile 12 durdurmada 600 isteğin hepsi `200` döndü. Kalan küçük
-  olasılık için istemci `504`'te de yeniden bağlanmalıdır.
+  6 durdurmanın 1'inde bir istek `504` aldı, 250 ms ile 12 durdurmada 600 isteğin hepsi `200` döndü. Sonraki
+  bir ölçümde 250 ms ile de 6 durdurmanın 2'sinde ilk istekler `502` aldı: bağlantı beklenirken DNS kaydı silinince
+  Nginx yedeğe geçmez. İstemci bu yüzden `502` ve `504`'te yeniden bağlanmalıdır. `scripts/demo.sh smoke` da
+  akışı açarken en fazla 3 kez yeniden dener.
 
 ### Ön yüz
 - Vite + TypeScript, framework yok. Düz DOM ve ES modülleri kullanılır, okur `EventSource` kodunu soyutlama
@@ -175,13 +180,27 @@ graph TD
 - Sayfa `DELIVERED` olayından sonra sipariş akışını kendisi kapatır, yoksa tarayıcı biten yanıtı kopma sayıp yeniden
   bağlanırdı. `EventSource` `204` ile `503`'ü ayırt ettirmez. Sipariş akışı reddedilince sayfa aynı adresi `fetch` ile
   bir kez sorar: `204` gelirse akış bitmiştir, başka bir yanıtta yeniden denemeyi sürdürür.
+- `memory` modunda `204`, siparişi yalnızca o instance'ın tanımadığı anlamına da gelebilir. Bu yüzden dinlenen instance
+  değişince sayfa `204` ile biten sipariş akışını yeniden açar. `DELIVERED` ile biten akış kapalı kalır.
+- Sipariş listesi aktivite akışının bağlı olduğu instance'tan istenir. `memory` modunda her instance yalnızca kendi
+  siparişlerini listeler ve liste, onu değiştiren olaylarla aynı yerden gelmelidir.
+  Bağlantı koptuğunda yeniden denenen istek de son bağlanılan instance'a gider.
 - HTTP/1.1'de tarayıcı origin başına altı bağlantı açar. Bu yüzden yalnızca seçili siparişin akışı açıktır ve gizli
   sekme aktivite dışındaki akışları kapatır. Sekme görünür olunca sipariş akışı son kimlikten devam eder. Görünür bir
-  sekme üç bağlantı kullanır; aynı anda görünen iki pencere sınırı doldurur ve sonraki istekler bekler.
+  sekme üç bağlantı kullanır, ham görünüm açıkken dört. Aynı anda görünen iki pencere sınırı doldurur ve sonraki
+  istekler bekler.
 - Tema renkleri CSS `light-dark()` ile tek yerde tanımlıdır. CSP `index.html` içindeki `<meta>` etiketiyle verilir.
 - `EventSource` ham satırları ve yorumları dışarı vermez. Ham görünüm bu yüzden `fetch` + `ReadableStream` ile ayrı
   bir bağlantı açar ve satırları küçük bir ayrıştırıcıdan (`sse-parser.ts`) geçirir. Bu bağlantının kendi
   `connectionId`'si olur. Görüntüleyici yalnızca okur: kimlik doğrulama ve yeniden bağlanma içermez.
+  Bağlantı yalnızca ham görünüm seçiliyken açıktır ve gizli sekmede kapanır. `slow` bu bağlantıya uygulanmaz.
+  Sekme görünür olunca istek son kimlik olmadan yinelenir. Sipariş akışı bu durumda baştan geldiği için ham günlük
+  temizlenir, diğer akışlarda eski satırlar kalır.
+- Dinlenen instance ya da yavaşlatma değişince sayfa açık akışı kapatır ve son kimlikle yenisini açar. Dashboard
+  bundan etkilenmez. İstenen instance durmuşsa sayfa hem isteneni hem bağlanılanı gösterir.
+- Koparma isteği `connected` olayındaki instance'a gider, çünkü bağlantıyı yalnızca o tanır.
+- Otomatik sipariş için açık/kapalı anahtarı yerine başlat ve durdur düğmeleri vardır. Sunucu bu ayarın durumunu
+  bildirmez; anahtar, sayfa yenilenince ya da başka bir sekme ayarı değiştirince yanlış durumu gösterirdi.
 
 ### Test ve kod biçimi
 - Kök build dosyasında Boot BOM'undan JUnit Jupiter, AssertJ ve `junit-platform-launcher`. `app`'te

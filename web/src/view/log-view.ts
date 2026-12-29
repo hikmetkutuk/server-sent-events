@@ -2,7 +2,8 @@ import { describeEvent, type Note } from "../describe";
 import { EndFollower } from "../end-follower";
 import type { StreamEvent } from "../protocol";
 import { StreamLog } from "../stream-log";
-import type { StreamName } from "../streams";
+import { isComment, splitField, type Frame } from "../sse-parser";
+import type { LogName, StreamName } from "../streams";
 import { byId, element, oncePerFrame } from "./dom";
 
 const eventRow = (event: StreamEvent, id: string): HTMLElement => {
@@ -19,6 +20,15 @@ const eventRow = (event: StreamEvent, id: string): HTMLElement => {
   return row;
 };
 
+const frameRow = (frame: Frame): HTMLElement => {
+  const row = element("pre", frame.every(isComment) ? "frame comment" : "frame");
+  for (const line of frame) {
+    const { field, rest } = splitField(line);
+    row.append(element("b", "", field), `${rest}\n`);
+  }
+  return row;
+};
+
 /** The rows are only in the page while their stream is shown. */
 const newLog = () => new StreamLog<HTMLElement, HTMLElement>(element("div"));
 
@@ -28,10 +38,11 @@ export class LogView {
   readonly #jump = byId("jump");
   readonly #follower = new EndFollower(this.#box);
   readonly #requestRender = oncePerFrame(() => this.#render());
-  readonly #logs: Record<StreamName, ReturnType<typeof newLog>> = {
+  readonly #logs: Record<LogName, ReturnType<typeof newLog>> = {
     activity: newLog(),
     order: newLog(),
     dashboard: newLog(),
+    raw: newLog(),
   };
 
   constructor() {
@@ -48,14 +59,14 @@ export class LogView {
     });
   }
 
-  show(stream: StreamName): void {
+  show(stream: LogName): void {
     const log = this.#logs[stream];
     log.flush();
     this.#box.replaceChildren(log.rows);
     this.#followEnd();
   }
 
-  clear(stream: StreamName): void {
+  clear(stream: LogName): void {
     this.#logs[stream].clear();
   }
 
@@ -63,11 +74,15 @@ export class LogView {
     this.#add(stream, eventRow(event, id));
   }
 
-  addNote(stream: StreamName, { text, tone }: Note): void {
+  addFrame(frame: Frame): void {
+    this.#add("raw", frameRow(frame));
+  }
+
+  addNote(stream: LogName, { text, tone }: Note): void {
     this.#add(stream, element("p", `mark ${tone}`, text));
   }
 
-  #add(stream: StreamName, row: HTMLElement): void {
+  #add(stream: LogName, row: HTMLElement): void {
     this.#logs[stream].add(row);
     this.#requestRender();
   }

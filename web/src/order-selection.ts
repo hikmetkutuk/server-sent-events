@@ -1,7 +1,8 @@
 import type { OrderStream } from "./order-stream";
+import type { Query } from "./request";
 
 /** The part of an order stream used here, so that tests can replace it. */
-export type SelectedStream = Pick<OrderStream, "close" | "pause" | "resume">;
+export type SelectedStream = Pick<OrderStream, "close" | "pause" | "resume" | "use">;
 
 /**
  * The selected order. Only this one has an open stream: over HTTP/1.1 a browser allows six
@@ -30,6 +31,10 @@ export class OrderSelection {
     const stream = this.#open(orderId);
     if (this.#paused) stream.pause();
     this.#selected = { orderId, stream };
+  }
+
+  use(query: Query): void {
+    this.#selected?.stream.use(query);
   }
 
   /** Returns false when there was no open stream to pause. */
