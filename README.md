@@ -1,8 +1,16 @@
 # server-sent-events
 
-[![CI](https://github.com/hikmetkutuk/server-sent-events/actions/workflows/ci.yaml/badge.svg)](https://github.com/hikmetkutuk/server-sent-events/actions/workflows/ci.yaml)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-![Java 25](https://img.shields.io/badge/Java-25-blue.svg)
+[![CI](https://img.shields.io/github/actions/workflow/status/hikmetkutuk/server-sent-events/ci.yaml?branch=main&label=CI&logo=githubactions&logoColor=white&style=for-the-badge)](https://github.com/hikmetkutuk/server-sent-events/actions/workflows/ci.yaml)
+[![License: MIT](https://img.shields.io/static/v1?label=License&message=MIT&color=blue&style=for-the-badge)](LICENSE)
+![GitHub repo size](https://img.shields.io/github/repo-size/hikmetkutuk/server-sent-events?color=inactive&logo=github&style=for-the-badge)
+
+![Java 25](https://img.shields.io/static/v1?logo=openjdk&logoColor=white&label=Java&message=25&color=E76F00&style=for-the-badge)
+![Spring Boot 4.2](https://img.shields.io/static/v1?logo=springboot&logoColor=white&label=Spring%20Boot&message=4.2&color=6DB33F&style=for-the-badge)
+![Redis 8.12](https://img.shields.io/static/v1?logo=redis&logoColor=white&label=Redis&message=8.12&color=DC382D&style=for-the-badge)
+![Nginx 1.30](https://img.shields.io/static/v1?logo=nginx&logoColor=white&label=Nginx&message=1.30&color=009639&style=for-the-badge)
+![TypeScript 7.1](https://img.shields.io/static/v1?logo=typescript&logoColor=white&label=TypeScript&message=7.1&color=3178C6&style=for-the-badge)
+![Vite 8.4](https://img.shields.io/static/v1?logo=vite&logoColor=white&label=Vite&message=8.4&color=646CFF&style=for-the-badge)
+![Docker Compose](https://img.shields.io/static/v1?logo=docker&logoColor=white&label=Docker&message=Compose&color=2496ED&style=for-the-badge)
 
 > **In English:** a working guide to Server-Sent Events with Spring WebFlux. It covers `Last-Event-ID` replay,
 > heartbeats, slow clients, and two instances behind Nginx that share events through Redis Streams. Run
