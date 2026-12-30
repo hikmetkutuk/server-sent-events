@@ -16,7 +16,7 @@ istemci var: tarayıcıdaki sayfa ve komut satırındaki Java istemcisi.
 | `204` | Kapanır, nedenini söylemez | `fetch` ile bir kez sorar, `204` ise bırakır |
 
 Kod: [`resilient-stream.ts`](../../web/src/resilient-stream.ts) yeniden bağlanmayı,
-[`end-follower.ts`](../../web/src/end-follower.ts) `204` sorusunu,
+[`orders-api.ts`](../../web/src/orders-api.ts) `204` sorusunu,
 [`order-stream.ts`](../../web/src/order-stream.ts) biten siparişi yönetir. Vitest testleri aynı adla `web/test/`
 altındadır.
 
