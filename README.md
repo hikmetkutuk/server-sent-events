@@ -15,13 +15,17 @@
 > **In English:** a working guide to Server-Sent Events with Spring WebFlux. It covers `Last-Event-ID` replay,
 > heartbeats, slow clients, and two instances behind Nginx that share events through Redis Streams. Run
 > `docker compose up --build --wait` and open http://localhost:8080. The code and the UI are in English, the guide is
-> in Turkish.
+> in Turkish. The story behind it is in the blog post
+> [Server-Sent Events: What Happens When the Connection Drops?](https://hikmetkutuk.com/en/blog/server-sent-events-spring-webflux-guide)
 
 ![Sayfa, kopan bağlantıdan sonra kaçan üç olayı alıyor](docs/images/ui.png)
 
 Spring WebFlux ile Server-Sent Events'in (SSE) çalışan bir rehberi. Senaryo canlı sipariş takibi. Sayfadaki deney
 panelinden bağlantıyı koparabilir, istemciyi yavaşlatabilir, instance seçebilir ve akışın nasıl toparlandığını
 izleyebilirsiniz.
+
+Projede denediklerimi ve ölçtüklerimi blog yazısında anlattım:
+[Server-Sent Events: Bağlantı Kopunca Ne Olur?](https://hikmetkutuk.com/blog/server-sent-events-spring-webflux)
 
 ## Çalıştırma
 
